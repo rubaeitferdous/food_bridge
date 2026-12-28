@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
+import { CharityMatchPanel } from "@/components/agents/charity-match-panel";
 import { formatDhakaDateTime } from "@/lib/format-date";
 import type { AvailableListingDto, CharityOrganizationDto } from "@/lib/services/claims";
 
@@ -261,6 +262,7 @@ export function CharityBrowsePanel({ initialOrg, initialListings, initialClaims,
                 >
                   {busyId === item.id ? "Claiming…" : "Claim"}
                 </button>
+                <CharityMatchPanel listingId={item.id} listingTitle={item.title} />
               </article>
             );
           })
