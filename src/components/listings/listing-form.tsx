@@ -19,6 +19,16 @@ type InitialListing = {
   status: string;
 };
 
+type DraftResult = {
+  mode: "live" | "fallback";
+  provider?: string;
+  model?: string;
+  generatedAt: string;
+  missingFields: string[];
+  draft: { title: string; description: string };
+  notice?: string;
+};
+
 type Props = {
   mode: "create" | "edit";
   initial?: InitialListing;
@@ -42,6 +52,45 @@ export function ListingForm({ mode, initial }: Props) {
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [success, setSuccess] = useState("");
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftError, setDraftError] = useState("");
+  const [draftResult, setDraftResult] = useState<DraftResult | null>(null);
+
+  async function generateDraft() {
+    setDraftBusy(true);
+    setDraftError("");
+    try {
+      const response = await fetch("/api/agents/listing-draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          category,
+          servings: servings ? Number(servings) : null,
+          expiresAt,
+          pickupDeadline,
+          description,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setDraftError(data.error ?? "Could not generate draft.");
+        return;
+      }
+      setDraftResult(data as DraftResult);
+    } catch {
+      setDraftError("Network error while contacting the listing assistant.");
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
+  function applyDraft() {
+    if (!draftResult) return;
+    if (draftResult.draft.title) setTitle(draftResult.draft.title);
+    if (draftResult.draft.description) setDescription(draftResult.draft.description);
+    setSuccess("Draft applied to title and food details. Review before publishing.");
+  }
 
   async function submitWithIntent(intent: ListingIntent) {
     setBusyIntent(intent);
@@ -305,6 +354,96 @@ export function ListingForm({ mode, initial }: Props) {
         </div>
       </form>
 
+      <aside style={{ ...cardStyle, gap: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              minHeight: 24,
+              paddingInline: 10,
+              borderRadius: 999,
+              background: "#e7f4ea",
+              color: "var(--green)",
+              fontSize: 12,
+              fontWeight: 600,
+            }}
+          >
+            AI assistant · optional
+          </span>
+          {draftResult && (
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                minHeight: 24,
+                paddingInline: 10,
+                borderRadius: 999,
+                background: draftResult.mode === "live" ? "#dcfce7" : "#f1f5f2",
+                color: draftResult.mode === "live" ? "#166534" : "#475569",
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              {draftResult.mode === "live"
+                ? `Live · ${draftResult.provider ?? "AI"} (${draftResult.model ?? "model"})`
+                : "Fallback · verified facts"}
+            </span>
+          )}
+        </div>
+        <h2 style={{ margin: 0, fontSize: 18 }}>Listing draft</h2>
+        <p style={{ margin: 0, color: "var(--muted)", fontSize: 14 }}>
+          Turn your entered food details into a clear title and description. AI never fills in expiry,
+          ingredients, allergens, or storage conditions.
+        </p>
+        <div>
+          <button
+            type="button"
+            disabled={draftBusy}
+            onClick={() => void generateDraft()}
+            className="button button-white"
+            style={{ cursor: draftBusy ? "not-allowed" : "pointer" }}
+          >
+            {draftBusy ? "Generating…" : "Generate draft"}
+          </button>
+        </div>
+
+        {draftError && (
+          <p role="alert" style={{ margin: 0, color: "#b42318", fontSize: 13, fontWeight: 600 }}>
+            {draftError}
+          </p>
+        )}
+
+        {draftResult && (
+          <div style={{ display: "grid", gap: 10, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+            {draftResult.notice && (
+              <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>{draftResult.notice}</p>
+            )}
+            {draftResult.missingFields.length > 0 && (
+              <p style={{ margin: 0, color: "#9a3412", fontSize: 13, fontWeight: 600 }}>
+                Missing: {draftResult.missingFields.join(", ")}
+              </p>
+            )}
+            <div style={{ background: "#f8faf8", border: "1px solid var(--border)", borderRadius: 10, padding: 12 }}>
+              <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>Suggested title</div>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>{draftResult.draft.title}</div>
+              <div style={{ fontSize: 12, color: "var(--muted)", margin: "10px 0 4px" }}>Suggested details</div>
+              <div style={{ fontSize: 14 }}>{draftResult.draft.description}</div>
+            </div>
+            <div>
+              <button
+                type="button"
+                onClick={applyDraft}
+                className="button"
+                style={{ background: "var(--green)", color: "#fff", border: 0, cursor: "pointer" }}
+              >
+                Apply to title &amp; details
+              </button>
+            </div>
+          </div>
+        )}
+      </aside>
+
       <aside style={{ ...cardStyle, gap: 10 }}>
         <h2 style={{ margin: 0, fontSize: 16 }}>Before you publish</h2>
         <ul style={{ margin: 0, paddingLeft: 18, color: "var(--muted)", fontSize: 14, display: "grid", gap: 6 }}>
@@ -312,6 +451,7 @@ export function ListingForm({ mode, initial }: Props) {
           <li>Expiry time is required and must be in the future.</li>
           <li>Pickup deadline cannot be later than expiry time.</li>
           <li>Times are entered in Asia/Dhaka and stored in UTC.</li>
+          <li>AI text is a draft, not a food safety check.</li>
         </ul>
       </aside>
     </div>
