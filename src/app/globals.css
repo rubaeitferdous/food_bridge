@@ -35,6 +35,9 @@ a { color: inherit; text-decoration: none; }
 .main-nav a:hover,.footer-inner a:hover { text-decoration: underline; text-underline-offset: 4px; }
 .main-nav .join-button { min-height: 41px; padding: 0 20px; display: inline-flex; align-items: center; border-radius: 10px; background: var(--green); color: #fff; font-size: 14px; font-weight: 600; }
 .main-nav .join-button:hover { background: #116b34; text-decoration: none; }
+.main-nav .nav-signout-button { min-height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.main-nav .nav-signout-button:hover { background: #f8faf8; }
+.main-nav .nav-signout-button:disabled { opacity: 0.65; cursor: not-allowed; }
 
 .home-hero { height: 560px; position: relative; display: flex; align-items: center; overflow: hidden; background: #e7f4ea; }
 .hero-image { position: absolute; inset: 0; }

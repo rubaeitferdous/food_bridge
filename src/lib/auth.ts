@@ -9,7 +9,12 @@ const publicRole = z.enum(["donor", "charity", "volunteer"]);
 
 const mongoUri = process.env.MONGODB_URI?.trim();
 if (!mongoUri) throw new Error("MONGODB_URI is required to configure authentication.");
-const client = new MongoClient(mongoUri);
+
+declare global {
+  var foodBridgeAuthMongoClient: MongoClient | undefined;
+}
+
+const client = (globalThis.foodBridgeAuthMongoClient ??= new MongoClient(mongoUri));
 
 export const auth = betterAuth({
   database: mongodbAdapter(client.db(), { client }),

@@ -1,17 +1,10 @@
 import { Types } from "mongoose";
 import { connectToDatabase } from "@/lib/db";
-import { getCurrentUser } from "@/lib/require-user";
+import { requireApiRole } from "@/lib/permissions";
 import { OrganizationModel } from "@/models/organization";
 
-async function requireAdmin() {
-  const user = await getCurrentUser();
-  if (!user) return { response: Response.json({ error: "Authentication required." }, { status: 401 }) };
-  if (user.role !== "admin") return { response: Response.json({ error: "Admin access required." }, { status: 403 }) };
-  return { user };
-}
-
 export async function GET() {
-  const access = await requireAdmin();
+  const access = await requireApiRole(["admin"]);
   if ("response" in access) return access.response;
   await connectToDatabase();
   const organizations = await OrganizationModel.find({ type: "charity", verified: false })
@@ -26,7 +19,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const access = await requireAdmin();
+  const access = await requireApiRole(["admin"]);
   if ("response" in access) return access.response;
 
   let body: unknown;

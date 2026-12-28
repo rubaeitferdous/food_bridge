@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { NavAuthLinks } from "@/components/ui/nav-auth-links";
 
 export function Navbar() {
   return (
@@ -6,10 +7,9 @@ export function Navbar() {
       <div className="page-container header-inner">
         <Link className="brand" href="/" aria-label="FoodBridge home">FoodBridge</Link>
         <nav className="main-nav" aria-label="Main navigation">
-          <Link href="#how-it-works">How it works</Link>
-          <Link href="#about">About</Link>
-          <Link href="/login">Log in</Link>
-          <Link className="join-button" href="/register">Join FoodBridge</Link>
+          <Link href="/#how-it-works">How it works</Link>
+          <Link href="/#about">About</Link>
+          <NavAuthLinks />
         </nav>
       </div>
     </header>
