@@ -1,38 +1,138 @@
-# food_bridge
+# FoodBridge
 
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+A solo-built surplus food donation platform (EJP-14, Team C) built with **Next.js App Router**, **TypeScript**, **Tailwind CSS**, **MongoDB Atlas + Mongoose**, **Better Auth**, and **Zod**, enhanced with two bounded, optional AI agents.
 
-## Getting Started
+**Live demo:** <https://foodbridge-indol.vercel.app>  
+**Figma design:** <https://www.figma.com/design/GoWxWi12FvbOTLvW8A7PCM/food_bridge?node-id=0-1&t=azh3dYZb2ykvebXt-1>
 
-First, run the development server:
+## Goal
 
+Donors post surplus food with strict expiry and pickup deadlines, verified charities atomically claim eligible food, and volunteers complete pickup and delivery. Two bounded AI agents assist with drafting descriptions and explaining top verified matches—without ever taking autonomous actions or judging food safety.
+
+## Non-Negotiable Rules
+
+1. **Expired food can never be claimed** (`expiresAt <= now` is always rejected server-side).
+2. **Only verified charities can claim** (enforced server-side before and inside the claim query).
+3. **One listing gets one successful claim**, even under concurrent requests (single atomic MongoDB `findOneAndUpdate`).
+4. **AI never publishes, claims, assigns, or judges food safety.**
+5. **The app works fully with AI turned off** (`AI_AGENTS_ENABLED=false`).
+
+## Architecture & Tech Stack
+
+| Layer | Choice |
+| --- | --- |
+| Framework | Next.js 16 (App Router) + TypeScript |
+| Styling | Tailwind CSS + custom CSS design tokens |
+| Database | MongoDB Atlas + Mongoose |
+| Auth | Better Auth (`@better-auth/mongo-adapter`) |
+| Validation | Zod |
+| AI Gateway | OpenRouter free router (optional Groq/NVIDIA/Gemini/Ollama backup) |
+| Testing | Node.js built-in test runner (`node --conditions=react-server --import tsx --test`) |
+| Deploy | Vercel |
+
+### Key Routes
+
+- **Public & Auth:** `/`, `/login`, `/register`, `/api/auth/[...all]`
+- **Donor:** `/dashboard/donor`, `/dashboard/donor/listings/new`, `/dashboard/donor/listings/[id]/edit`, `GET`/`POST /api/listings`, `GET`/`PATCH /api/listings/[id]`
+- **Charity:** `/dashboard/charity`, `GET /api/listings/available`, `POST /api/listings/[id]/claim`, `POST /api/organizations`
+- **Volunteer:** `/dashboard/volunteer`, `GET /api/deliveries`, `PATCH /api/deliveries/[id]`
+- **Admin:** `/dashboard/admin`, `GET`/`POST /api/admin/organizations`, `GET`/`POST /api/deliveries`, `GET /api/impact`
+- **Bounded AI Agents:** `POST /api/agents/listing-draft`, `POST /api/agents/charity-match`
+
+## Database Design
+
+| Collection | Main Fields |
+| --- | --- |
+| `user` | `name`, `email`, `role` (`admin \| donor \| charity \| volunteer`), `organizationId` |
+| `organizations` | `slug`, `name`, `type` (`donor \| charity`), `verified`, `capacity`, `lat`, `lng`, `pickupLeadMinutes` |
+| `listings` | `donorId`, `title`, `description`, `category`, `servings`, `expiresAt`, `pickupDeadline`, `lat`, `lng`, `status`, `claimedBy`, `claimedAt` |
+| `deliveries` | `listingId` (unique), `charityId`, `volunteerId`, `status` (`assigned \| picked_up \| delivered`), `deliveredServings` |
+| `aiusages` | `key` (`user:<id>:<date>` or `global:<date>`), `count`, `expiresAt` (TTL index) |
+
+Listing status flow: `draft → available → claimed → picked_up → delivered`. All timestamps are stored in **UTC** and displayed in **Asia/Dhaka (+06:00)**.
+
+## Bounded AI Agents & Fallback
+
+Both agents run through `src/lib/ai/gateway.ts`, `src/lib/ai/agent.ts`, and `src/lib/ai/quota.ts` (all `server-only`), enforcing:
+- **DB-backed daily quotas:** default `5` requests/user/day and `30` global/day (`AI_PER_USER_DAILY_LIMIT`, `AI_GLOBAL_DAILY_LIMIT`), refunding the global slot when a user hits their personal limit.
+- **No PII sent to LLMs:** emails/phones are redacted in food notes, and charity names are replaced with opaque labels (`Charity A`, `Charity B`, `Charity C`) before calling the provider and mapped back on the server.
+- **Evidence validation:** AI JSON must reference only valid run-local evidence IDs (`E1`–`E5`). Any invalid output, unknown evidence ID, timeout, quota limit, or disabled flag triggers a labeled **deterministic fallback**.
+- **Retry policy:** retries backup provider only on retryable `5xx`/network errors—never on `429`/`402`/`401`.
+
+### 1. Donor Listing Assistant (`POST /api/agents/listing-draft`)
+- Plain code identifies missing required fields (`food name`, `category`, `servings`, `expiry time`, `pickup deadline`, `food details`).
+- AI only writes a readable title and description from provided food facts—it never fills in expiry, ingredients, allergens, or storage conditions.
+- Donor explicitly clicks **Apply to title & details** and publishes through the normal Stage 4 validation flow.
+
+### 2. Verified Charity Match (`POST /api/agents/charity-match`)
+- Reuses Stage 6's deterministic matcher (`src/lib/matching.ts`), which drops expired/unavailable listings and unverified, too-small, or too-late charities, then ranks by Haversine distance.
+- AI only explains the top 3 matches using anonymized labels; claiming still goes solely through Stage 5's atomic `POST /api/listings/[id]/claim` route.
+
+## Setup
+
+1. Install dependencies:
+   ```bash
+   npm install
+   ```
+2. Copy `.env.example` to `.env` and fill in your values:
+   ```env
+   MONGODB_URI=
+   BETTER_AUTH_SECRET=
+   BETTER_AUTH_URL=http://localhost:3000
+   AI_AGENTS_ENABLED=false
+   AI_PROVIDER=openrouter
+   OPENROUTER_API_KEY=
+   AI_PER_USER_DAILY_LIMIT=5
+   AI_GLOBAL_DAILY_LIMIT=30
+   ```
+3. Seed synthetic data (idempotent upsert):
+   ```bash
+   npm run seed
+   ```
+4. Run locally:
+   ```bash
+   npm run dev
+   ```
+
+## Verification & Test Results
+
+Run the full suite:
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm test
+npx tsc --noEmit
+npm run lint
+npm run build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Latest verified results (all passing, exit `0`):
+- **Unit tests (`npm test`):** **32/32 passing** across 11 suites:
+  - `tests/listing-validation.test.ts` — publish/draft rules, missing/past expiry, zero/negative/decimal servings, pickup deadline `<=` expiry, stripping untrusted fields, `Asia/Dhaka` ↔ UTC conversion.
+  - `tests/claim-rules.test.ts` — verified charity claim allowed; unlinked org (`403`), non-charity (`403`), unverified charity (`403`), expired listing (`409`), already-claimed (`409`), over-capacity (`409`); Haversine distance.
+  - `tests/matching.test.ts` — drops unverified/donor/too-small/too-late charities, ranks by distance, handles expired/claimed listings, enforces `assigned → picked_up → delivered`.
+  - `tests/ai-foundation.test.ts` — refuses calls when disabled, live response parsing, failover on `500` only (not `429`), fenced JSON validation, unknown evidence ID rejection, fallback mode, quota defaults.
+  - `tests/listing-assistant.test.ts` — missing field detection, email/phone redaction, opaque evidence IDs, fallback draft safety.
+  - `tests/charity-match-agent.test.ts` — top-3 cap, anonymization in evidence, server-side name restoration.
+- **TypeScript (`tsc --noEmit`):** 0 errors.
+- **ESLint (`npm run lint`):** 0 errors.
+- **Production build (`npm run build`):** 21 routes built cleanly.
+- **Secret check:** `.env` is ignored; only `.env.example` is tracked; no API keys or MongoDB URIs exist in Git history or client code.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Demo Accounts & Roles
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+The idempotent seed script (`npm run seed`) creates synthetic `.test` records for all four roles:
 
-## Learn More
+| Role | Email | Purpose |
+| --- | --- | --- |
+| Admin | `admin@foodbridge.test` | Organization verification, volunteer assignment, live impact |
+| Donor | `donor@foodbridge.test` | Post/edit surplus food listings |
+| Charity (verified) | `verified-charity@foodbridge.test` | Browse & atomically claim food |
+| Charity (pending) | `pending-charity@foodbridge.test` | Negative test: claiming blocked until verified |
+| Volunteer | `volunteer@foodbridge.test` | Mark deliveries picked up & delivered |
 
-To learn more about Next.js, take a look at the following resources:
+> **Note:** Seeded `.test` records are inserted via Mongoose without Better Auth password `account` documents. For interactive email/password sign-in tests, register new `donor`, `charity`, or `volunteer` accounts via `/register` (public signup always blocks `admin` and forces charities to start `verified: false`).
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Limitations
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `AI_AGENTS_ENABLED` defaults to `false` for safe, predictable demos; turn it on only after confirming your OpenRouter key quota.
+- End-to-end concurrent HTTP load tests against a live MongoDB Atlas instance should be run manually before production rollout (the atomic claim guard itself is enforced via single `findOneAndUpdate`).
+- Photo uploads on listings are not yet wired to object storage; the landing page uses curated local assets in `public/images/`.
