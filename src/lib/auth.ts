@@ -1,0 +1,44 @@
+import "server-only";
+
+import { betterAuth } from "better-auth";
+import { mongodbAdapter } from "@better-auth/mongo-adapter";
+import { MongoClient } from "mongodb";
+import { z } from "zod";
+
+const publicRole = z.enum(["donor", "charity", "volunteer"]);
+
+const mongoUri = process.env.MONGODB_URI?.trim();
+if (!mongoUri) throw new Error("MONGODB_URI is required to configure authentication.");
+const client = new MongoClient(mongoUri);
+
+export const auth = betterAuth({
+  database: mongodbAdapter(client.db(), { client }),
+  emailAndPassword: { enabled: true },
+  user: {
+    additionalFields: {
+      role: {
+        type: "string",
+        required: true,
+        defaultValue: "donor",
+        input: true,
+        validator: { input: publicRole },
+      },
+    },
+  },
+  databaseHooks: {
+    user: {
+      create: {
+        before: async (user) => {
+          if (!publicRole.safeParse(user.role).success) return false;
+          return { data: { ...user, role: user.role } };
+        },
+      },
+      update: {
+        before: async (user) => {
+          if (Object.hasOwn(user, "role")) return false;
+          return true;
+        },
+      },
+    },
+  },
+});
