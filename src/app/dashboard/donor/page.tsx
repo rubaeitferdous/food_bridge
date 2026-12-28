@@ -1,5 +1,7 @@
 import { requireRole } from "@/lib/require-user";
 
+export const instant = false;
+
 export default async function DonorDashboard() {
   const user = await requireRole(["donor"]);
   return <Dashboard title="Donor dashboard" name={user.name} detail="Share surplus food and follow each handoff from pickup to delivery." />;
