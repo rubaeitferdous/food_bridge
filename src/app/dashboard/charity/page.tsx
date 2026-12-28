@@ -1,10 +1,37 @@
+import { CharityBrowsePanel } from "@/components/dashboard/charity-browse-panel";
 import { requireRole } from "@/lib/require-user";
+import {
+  getUserOrganization,
+  listAvailableListingsForCharity,
+  listCharityClaims,
+} from "@/lib/services/claims";
 
 export const instant = false;
 
 export default async function CharityDashboard() {
   const user = await requireRole(["charity"]);
-  return <main className="page-container" style={{ paddingBlock: 64 }}><p style={{ color: "var(--green)", fontWeight: 700 }}>Welcome, {user.name}</p><h1 style={{ fontSize: 40 }}>Charity dashboard</h1><p style={{ color: "var(--muted)" }}>Find nearby food and coordinate pickups for your community.</p><section style={panelStyle}><h2>Available food</h2><p>Nearby listings and your claimed pickups will appear here.</p></section></main>;
-}
+  const organization = await getUserOrganization(user.id);
+  const now = new Date();
+  const [listings, claims] = await Promise.all([
+    listAvailableListingsForCharity(organization, now),
+    organization ? listCharityClaims(organization.id) : Promise.resolve([]),
+  ]);
 
-const panelStyle = { background: "white", border: "1px solid var(--border)", borderRadius: 16, padding: 24, marginTop: 30 } as const;
+  return (
+    <main className="page-container" style={{ paddingBlock: 56 }}>
+      <p style={{ color: "var(--green)", fontWeight: 700, margin: "0 0 6px" }}>
+        Charity{organization?.verified ? " · Verified" : " · Pending verification"}
+      </p>
+      <h1 style={{ fontSize: 38, margin: "0 0 8px" }}>Available food</h1>
+      <p style={{ color: "var(--muted)", margin: 0 }}>
+        Only unexpired listings appear here. Verified charities can claim eligible listings atomically.
+      </p>
+      <CharityBrowsePanel
+        initialOrg={organization}
+        initialListings={listings}
+        initialClaims={claims}
+        referenceNowMs={now.getTime()}
+      />
+    </main>
+  );
+}
