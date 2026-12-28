@@ -1,0 +1,341 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+import { dhakaDateTimeLocalToIso, toDhakaDateTimeLocal } from "@/lib/format-date";
+import { LISTING_CATEGORIES, type ListingIntent } from "@/lib/validators/listing";
+
+type InitialListing = {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  servings: number;
+  expiresAt: string;
+  pickupDeadline: string;
+  lat: number;
+  lng: number;
+  status: string;
+};
+
+type Props = {
+  mode: "create" | "edit";
+  initial?: InitialListing;
+};
+
+export function ListingForm({ mode, initial }: Props) {
+  const router = useRouter();
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [servings, setServings] = useState(initial ? String(initial.servings) : "");
+  const [category, setCategory] = useState(initial?.category ?? LISTING_CATEGORIES[0]);
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [expiresAt, setExpiresAt] = useState(
+    initial ? toDhakaDateTimeLocal(initial.expiresAt) : "",
+  );
+  const [pickupDeadline, setPickupDeadline] = useState(
+    initial ? toDhakaDateTimeLocal(initial.pickupDeadline) : "",
+  );
+  const [lat, setLat] = useState(initial ? String(initial.lat) : "23.78");
+  const [lng, setLng] = useState(initial ? String(initial.lng) : "90.41");
+  const [busyIntent, setBusyIntent] = useState<ListingIntent | null>(null);
+  const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const [success, setSuccess] = useState("");
+
+  async function submitWithIntent(intent: ListingIntent) {
+    setBusyIntent(intent);
+    setError("");
+    setFieldErrors({});
+    setSuccess("");
+
+    if (!expiresAt.trim()) {
+      setFieldErrors({ expiresAt: ["Expiry date and time is required."] });
+      setError("Expiry date and time is required.");
+      setBusyIntent(null);
+      return;
+    }
+
+    if (!pickupDeadline.trim()) {
+      setFieldErrors({ pickupDeadline: ["Pickup deadline is required."] });
+      setError("Pickup deadline is required.");
+      setBusyIntent(null);
+      return;
+    }
+
+    const payload = {
+      title,
+      description,
+      category,
+      servings: Number(servings),
+      expiresAt: dhakaDateTimeLocalToIso(expiresAt),
+      pickupDeadline: dhakaDateTimeLocalToIso(pickupDeadline),
+      lat: Number(lat),
+      lng: Number(lng),
+      intent,
+    };
+
+    try {
+      const url = mode === "edit" && initial ? `/api/listings/${initial.id}` : "/api/listings";
+      const response = await fetch(url, {
+        method: mode === "edit" ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        setError(data.error ?? "Could not save listing.");
+        if (data.fieldErrors && typeof data.fieldErrors === "object") {
+          setFieldErrors(data.fieldErrors);
+        }
+        setBusyIntent(null);
+        return;
+      }
+
+      setSuccess(
+        intent === "publish"
+          ? "Listing published and visible to verified charities."
+          : "Draft saved.",
+      );
+      router.push("/dashboard/donor");
+      router.refresh();
+    } catch {
+      setError("Network error. Please try again.");
+      setBusyIntent(null);
+    }
+  }
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submitWithIntent("publish");
+  }
+
+  const fieldError = (name: string) => fieldErrors[name]?.[0];
+
+  return (
+    <div style={{ display: "grid", gap: 24, gridTemplateColumns: "minmax(0, 1fr)" }}>
+      <form onSubmit={onSubmit} style={cardStyle} noValidate>
+        <div style={fieldStyle}>
+          <label htmlFor="listing-title" style={labelStyle}>Food name</label>
+          <input
+            id="listing-title"
+            name="title"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="Cooked rice and lentils"
+            maxLength={160}
+            required
+            style={inputStyle}
+          />
+          {fieldError("title") && <span style={errorTextStyle}>{fieldError("title")}</span>}
+        </div>
+
+        <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+          <div style={fieldStyle}>
+            <label htmlFor="listing-servings" style={labelStyle}>Servings</label>
+            <input
+              id="listing-servings"
+              name="servings"
+              type="number"
+              min={1}
+              max={10000}
+              step={1}
+              value={servings}
+              onChange={(event) => setServings(event.target.value)}
+              placeholder="20"
+              required
+              style={inputStyle}
+            />
+            {fieldError("servings") && <span style={errorTextStyle}>{fieldError("servings")}</span>}
+          </div>
+
+          <div style={fieldStyle}>
+            <span style={labelStyle}>Category</span>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {LISTING_CATEGORIES.map((option) => {
+                const selected = category === option;
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => setCategory(option)}
+                    style={{
+                      minHeight: 36,
+                      paddingInline: 14,
+                      borderRadius: 999,
+                      border: selected ? "1px solid var(--green)" : "1px solid var(--border)",
+                      background: selected ? "#e7f4ea" : "#fff",
+                      color: selected ? "var(--green)" : "var(--ink)",
+                      font: "inherit",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {option}
+                  </button>
+                );
+              })}
+            </div>
+            {fieldError("category") && <span style={errorTextStyle}>{fieldError("category")}</span>}
+          </div>
+        </div>
+
+        <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
+          <div style={fieldStyle}>
+            <label htmlFor="listing-expires" style={labelStyle}>
+              Expires at <span style={{ color: "var(--muted)", fontWeight: 500 }}>(Asia/Dhaka)</span>
+            </label>
+            <input
+              id="listing-expires"
+              name="expiresAt"
+              type="datetime-local"
+              value={expiresAt}
+              onChange={(event) => setExpiresAt(event.target.value)}
+              required
+              style={inputStyle}
+            />
+            {fieldError("expiresAt") && <span style={errorTextStyle}>{fieldError("expiresAt")}</span>}
+          </div>
+
+          <div style={fieldStyle}>
+            <label htmlFor="listing-pickup" style={labelStyle}>
+              Pickup deadline <span style={{ color: "var(--muted)", fontWeight: 500 }}>(Asia/Dhaka)</span>
+            </label>
+            <input
+              id="listing-pickup"
+              name="pickupDeadline"
+              type="datetime-local"
+              value={pickupDeadline}
+              onChange={(event) => setPickupDeadline(event.target.value)}
+              required
+              style={inputStyle}
+            />
+            {fieldError("pickupDeadline") && (
+              <span style={errorTextStyle}>{fieldError("pickupDeadline")}</span>
+            )}
+          </div>
+        </div>
+
+        <div style={fieldStyle}>
+          <label htmlFor="listing-description" style={labelStyle}>Food details</label>
+          <textarea
+            id="listing-description"
+            name="description"
+            rows={4}
+            maxLength={1200}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            placeholder="Describe the food, packaging, storage condition, and known allergens in your own words."
+            style={{ ...inputStyle, minHeight: 110, resize: "vertical" }}
+          />
+          {fieldError("description") && <span style={errorTextStyle}>{fieldError("description")}</span>}
+        </div>
+
+        <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+          <div style={fieldStyle}>
+            <label htmlFor="listing-lat" style={labelStyle}>Pickup latitude</label>
+            <input
+              id="listing-lat"
+              name="lat"
+              type="number"
+              step="any"
+              value={lat}
+              onChange={(event) => setLat(event.target.value)}
+              style={inputStyle}
+            />
+            {fieldError("lat") && <span style={errorTextStyle}>{fieldError("lat")}</span>}
+          </div>
+
+          <div style={fieldStyle}>
+            <label htmlFor="listing-lng" style={labelStyle}>Pickup longitude</label>
+            <input
+              id="listing-lng"
+              name="lng"
+              type="number"
+              step="any"
+              value={lng}
+              onChange={(event) => setLng(event.target.value)}
+              style={inputStyle}
+            />
+            {fieldError("lng") && <span style={errorTextStyle}>{fieldError("lng")}</span>}
+          </div>
+        </div>
+
+        {error && (
+          <p role="alert" style={{ color: "#b42318", margin: 0, fontWeight: 600 }}>
+            {error}
+          </p>
+        )}
+        {success && (
+          <p role="status" style={{ color: "var(--green)", margin: 0, fontWeight: 600 }}>
+            {success}
+          </p>
+        )}
+
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 12, paddingTop: 4 }}>
+          <button
+            type="submit"
+            disabled={busyIntent !== null}
+            className="button"
+            style={{
+              background: "var(--green)",
+              color: "#fff",
+              border: 0,
+              cursor: busyIntent ? "not-allowed" : "pointer",
+            }}
+          >
+            {busyIntent === "publish" ? "Publishing…" : mode === "edit" ? "Save & publish" : "Publish listing"}
+          </button>
+
+          <button
+            type="button"
+            disabled={busyIntent !== null}
+            onClick={() => void submitWithIntent("draft")}
+            className="button button-white"
+            style={{ cursor: busyIntent ? "not-allowed" : "pointer" }}
+          >
+            {busyIntent === "draft" ? "Saving…" : "Save as draft"}
+          </button>
+
+          <Link href="/dashboard/donor" className="button button-white">
+            Cancel
+          </Link>
+        </div>
+      </form>
+
+      <aside style={{ ...cardStyle, gap: 10 }}>
+        <h2 style={{ margin: 0, fontSize: 16 }}>Before you publish</h2>
+        <ul style={{ margin: 0, paddingLeft: 18, color: "var(--muted)", fontSize: 14, display: "grid", gap: 6 }}>
+          <li>Servings must be greater than zero.</li>
+          <li>Expiry time is required and must be in the future.</li>
+          <li>Pickup deadline cannot be later than expiry time.</li>
+          <li>Times are entered in Asia/Dhaka and stored in UTC.</li>
+        </ul>
+      </aside>
+    </div>
+  );
+}
+
+const cardStyle = {
+  background: "#fff",
+  border: "1px solid var(--border)",
+  borderRadius: 16,
+  padding: 24,
+  display: "grid",
+  gap: 18,
+} as const;
+
+const fieldStyle = { display: "grid", gap: 7 } as const;
+const labelStyle = { fontSize: 14, fontWeight: 600, color: "var(--ink)" } as const;
+const inputStyle = {
+  width: "100%",
+  minHeight: 44,
+  border: "1px solid var(--border)",
+  borderRadius: 9,
+  padding: "9px 12px",
+  background: "#fff",
+  font: "inherit",
+} as const;
+const errorTextStyle = { color: "#b42318", fontSize: 13 } as const;

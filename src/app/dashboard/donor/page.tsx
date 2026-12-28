@@ -1,14 +1,23 @@
+import { DonorListingsTable } from "@/components/dashboard/donor-listings-table";
 import { requireRole } from "@/lib/require-user";
+import { listDonorListings } from "@/lib/services/listings";
 
 export const instant = false;
 
 export default async function DonorDashboard() {
   const user = await requireRole(["donor"]);
-  return <Dashboard title="Donor dashboard" name={user.name} detail="Share surplus food and follow each handoff from pickup to delivery." />;
-}
+  const listings = await listDonorListings(user.id);
 
-function Dashboard({ title, name, detail }: { title: string; name: string; detail: string }) {
-  return <main className="page-container" style={{ paddingBlock: 64 }}><p style={{ color: "var(--green)", fontWeight: 700 }}>Welcome, {name}</p><h1 style={{ fontSize: 40 }}>{title}</h1><p style={{ color: "var(--muted)" }}>{detail}</p><section style={panelStyle}><h2>Your food listings</h2><p>New listings and pickup updates will appear here.</p></section></main>;
+  return (
+    <main className="page-container" style={{ paddingBlock: 56 }}>
+      <p style={{ color: "var(--green)", fontWeight: 700, margin: "0 0 6px" }}>
+        Welcome, {user.name}
+      </p>
+      <h1 style={{ fontSize: 38, margin: "0 0 8px" }}>Your donations</h1>
+      <p style={{ color: "var(--muted)", margin: 0 }}>
+        Share surplus food, keep expiry times accurate, and follow each handoff.
+      </p>
+      <DonorListingsTable listings={listings} />
+    </main>
+  );
 }
-
-const panelStyle = { background: "white", border: "1px solid var(--border)", borderRadius: 16, padding: 24, marginTop: 30 } as const;
