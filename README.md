@@ -104,6 +104,8 @@ npm run lint
 npm run build
 ```
 
+If `npm run start` is already running, restart it after `npm run build` so it uses the matching asset manifest.
+
 Latest verified results (all passing, exit `0`):
 - **Unit tests (`npm test`):** **32/32 passing** across 11 suites:
   - `tests/listing-validation.test.ts` — publish/draft rules, missing/past expiry, zero/negative/decimal servings, pickup deadline `<=` expiry, stripping untrusted fields, `Asia/Dhaka` ↔ UTC conversion.
