@@ -57,7 +57,7 @@ Both agents run through `src/lib/ai/gateway.ts`, `src/lib/ai/agent.ts`, and `src
 - **DB-backed daily quotas:** default `5` requests/user/day and `30` global/day (`AI_PER_USER_DAILY_LIMIT`, `AI_GLOBAL_DAILY_LIMIT`), refunding the global slot when a user hits their personal limit.
 - **No PII sent to LLMs:** emails/phones are redacted in food notes, and charity names are replaced with opaque labels (`Charity A`, `Charity B`, `Charity C`) before calling the provider and mapped back on the server.
 - **Evidence validation:** AI JSON must reference only valid run-local evidence IDs (`E1`–`E5`). Any invalid output, unknown evidence ID, timeout, quota limit, or disabled flag triggers a labeled **deterministic fallback**.
-- **Retry policy:** retries backup provider only on retryable `5xx`/network errors—never on `429`/`402`/`401`.
+- **Retry policy:** retries once on the primary provider after a retryable `5xx`/network error or an unusable `200` payload, or fails over to the backup provider when one is configured—never on `429`/`402`/`401`. An invalid model response (bad JSON or unknown evidence ID) gets one retry before falling back.
 
 ### 1. Donor Listing Assistant (`POST /api/agents/listing-draft`)
 - Plain code identifies missing required fields (`food name`, `category`, `servings`, `expiry time`, `pickup deadline`, `food details`).
@@ -79,12 +79,16 @@ Both agents run through `src/lib/ai/gateway.ts`, `src/lib/ai/agent.ts`, and `src
    MONGODB_URI=
    BETTER_AUTH_SECRET=
    BETTER_AUTH_URL=http://localhost:3000
+   GOOGLE_CLIENT_ID=
+   GOOGLE_CLIENT_SECRET=
    AI_AGENTS_ENABLED=false
    AI_PROVIDER=openrouter
    OPENROUTER_API_KEY=
+   OPENROUTER_MODEL=
    AI_PER_USER_DAILY_LIMIT=5
    AI_GLOBAL_DAILY_LIMIT=30
    ```
+   For Google OAuth, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from your Google Cloud OAuth client. Add `http://localhost:3000/api/auth/callback/google` as an authorized redirect URI for local development. The Google sign-in button stays disabled until both values are configured.
 3. Seed synthetic data (idempotent upsert):
    ```bash
    npm run seed
@@ -107,16 +111,17 @@ npm run build
 If `npm run start` is already running, restart it after `npm run build` so it uses the matching asset manifest.
 
 Latest verified results (all passing, exit `0`):
-- **Unit tests (`npm test`):** **32/32 passing** across 11 suites:
-  - `tests/listing-validation.test.ts` — publish/draft rules, missing/past expiry, zero/negative/decimal servings, pickup deadline `<=` expiry, stripping untrusted fields, `Asia/Dhaka` ↔ UTC conversion.
+- **Unit tests (`npm test`):** **43/43 passing** across 12 suites:
+  - `tests/listing-validation.test.ts` — publish/draft rules, missing/past expiry, zero/negative/decimal servings, pickup deadline `<=` expiry, supported categories only, stripping untrusted fields, `Asia/Dhaka` ↔ UTC conversion (including values with seconds).
+  - `tests/delivery-rules.test.ts` — delivered servings default to the listing amount, partial delivery is allowed, over-reporting, negative and non-integer values are rejected.
   - `tests/claim-rules.test.ts` — verified charity claim allowed; unlinked org (`403`), non-charity (`403`), unverified charity (`403`), expired listing (`409`), already-claimed (`409`), over-capacity (`409`); Haversine distance.
   - `tests/matching.test.ts` — drops unverified/donor/too-small/too-late charities, ranks by distance, handles expired/claimed listings, enforces `assigned → picked_up → delivered`.
-  - `tests/ai-foundation.test.ts` — refuses calls when disabled, live response parsing, failover on `500` only (not `429`), fenced JSON validation, unknown evidence ID rejection, fallback mode, quota defaults.
+  - `tests/ai-foundation.test.ts` — refuses calls when disabled, live response parsing, failover on `500` only (not `429`/`401`/`402`), primary retry on unusable output, one retry on invalid model JSON, fenced JSON validation, unknown evidence ID rejection, fallback mode, quota defaults.
   - `tests/listing-assistant.test.ts` — missing field detection, email/phone redaction, opaque evidence IDs, fallback draft safety.
   - `tests/charity-match-agent.test.ts` — top-3 cap, anonymization in evidence, server-side name restoration.
 - **TypeScript (`tsc --noEmit`):** 0 errors.
 - **ESLint (`npm run lint`):** 0 errors.
-- **Production build (`npm run build`):** 21 routes built cleanly.
+- **Production build (`npm run build`):** 23 routes built cleanly.
 - **Secret check:** `.env` is ignored; only `.env.example` is tracked; no API keys or MongoDB URIs exist in Git history or client code.
 
 ## Demo Accounts & Roles

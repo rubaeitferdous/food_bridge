@@ -4,11 +4,14 @@ import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { MongoClient } from "mongodb";
 import { z } from "zod";
+import { getGoogleOAuthCredentials } from "@/lib/google-oauth";
 
 const publicRole = z.enum(["donor", "charity", "volunteer"]);
 
 const mongoUri = process.env.MONGODB_URI?.trim();
 if (!mongoUri) throw new Error("MONGODB_URI is required to configure authentication.");
+
+const googleCredentials = getGoogleOAuthCredentials();
 
 declare global {
   var foodBridgeAuthMongoClient: MongoClient | undefined;
@@ -19,6 +22,11 @@ const client = (globalThis.foodBridgeAuthMongoClient ??= new MongoClient(mongoUr
 export const auth = betterAuth({
   database: mongodbAdapter(client.db(), { client }),
   emailAndPassword: { enabled: true },
+  ...(googleCredentials && {
+    socialProviders: {
+      google: googleCredentials,
+    },
+  }),
   user: {
     additionalFields: {
       role: {
