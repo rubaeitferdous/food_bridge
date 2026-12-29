@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="128" viewBox="0 0 520 128">
+  <rect width="128" height="128" rx="28" fill="#15803D"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round">
+    <path d="M24 86C24 40 104 40 104 86"/>
+    <path d="M18 88H110"/>
+    <path d="M45 63V88M64 55V88M83 63V88" stroke-width="5"/>
+  </g>
+  <circle cx="64" cy="30" r="11" fill="#EA580C"/>
+  <path d="M66 19C68 11 75 9 81 10C80 17 74 21 66 19Z" fill="#BBF7D0"/>
+  <text x="152" y="85" font-family="Inter, Arial, sans-serif" font-size="60" font-weight="700" fill="#14231A">
+    Food<tspan fill="#15803D">Bridge</tspan>
+  </text>
+</svg>
