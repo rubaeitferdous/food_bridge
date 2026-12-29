@@ -1,30 +1,5 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ExpiryCountdown } from "@/components/ui/expiry-countdown";
-
-const listings = [
-  {
-    image: "/images/cooked-rice-lentils.png",
-    alt: "A bowl of rice and a bowl of lentils",
-    title: "Cooked rice and lentils",
-    detail: "20 servings",
-    expiresInHours: 3,
-  },
-  {
-    image: "/images/vegetable-curry.png",
-    alt: "A pot of vegetable curry",
-    title: "Vegetable curry",
-    detail: "30 servings",
-    expiresInHours: 5,
-  },
-  {
-    image: "/images/bread-and-buns.png",
-    alt: "Fresh bread and buns",
-    title: "Bread and buns",
-    detail: "35 servings",
-    expiresInHours: 8,
-  },
-];
 
 const roles = [
   { title: "Donors", items: ["Post surplus food", "Track claims"] },
@@ -65,26 +40,6 @@ export default function Home() {
           <article className="step-card"><h3>1. Post</h3><p>Add the food, servings, expiry and pickup deadline.</p></article>
           <article className="step-card"><h3>2. Claim</h3><p>A verified charity claims an available listing.</p></article>
           <article className="step-card"><h3>3. Deliver</h3><p>A volunteer picks it up and records delivery.</p></article>
-        </div>
-      </section>
-
-      <section className="content-section listings-section" id="available">
-        <div className="page-container">
-          <h2 className="section-title">Food available now <span>(sample)</span></h2>
-          <div className="listing-grid">
-            {listings.map((listing) => (
-              <article className="listing-card" key={listing.title}>
-                <div className="listing-image">
-                  <Image src={listing.image} alt={listing.alt} fill sizes="(max-width: 700px) 100vw, (max-width: 1050px) 50vw, 33vw" />
-                </div>
-                <h3>{listing.title}</h3>
-                <p>
-                  {listing.detail} · <ExpiryCountdown durationMs={listing.expiresInHours * 60 * 60 * 1000} />
-                </p>
-                <Link className="details-button" href="/dashboard/charity">View details</Link>
-              </article>
-            ))}
-          </div>
         </div>
       </section>
 
