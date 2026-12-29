@@ -44,6 +44,8 @@ export async function POST() {
 
   return Response.json({
     mode: "live",
+    provider: run.provider,
+    model: run.model,
     generatedAt: run.generatedAt,
     report: run.output.summary,
     metrics,

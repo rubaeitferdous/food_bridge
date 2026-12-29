@@ -7,6 +7,7 @@ import { anonymizeTopMatches, restoreCharityNames } from "@/lib/ai/tools/charity
 import { connectToDatabase } from "@/lib/db";
 import { matchCharitiesForListing } from "@/lib/matching";
 import { requireApiRole } from "@/lib/permissions";
+import { getUserOrganization } from "@/lib/services/claims";
 import { ListingModel, type ListingStatus } from "@/models/listing";
 import { OrganizationModel } from "@/models/organization";
 
@@ -68,11 +69,21 @@ export async function POST(request: Request) {
     });
   }
 
+  const charityOrganization =
+    access.user.role === "charity" ? await getUserOrganization(access.user.id) : null;
+  if (access.user.role === "charity" && !charityOrganization) {
+    return Response.json({ error: "Link a charity organization to view your match details." }, { status: 403 });
+  }
+
+  const charityFilter = charityOrganization
+    ? { _id: new Types.ObjectId(charityOrganization.id) }
+    : {};
   const charityDocs = await OrganizationModel.find({
     type: "charity",
     verified: true,
+    ...charityFilter,
   })
-    .select("name type verified capacity lat lng pickupLeadMinutes")
+    .select("name type verified capacity reservedServings lat lng pickupLeadMinutes")
     .lean<
       Array<{
         _id: Types.ObjectId;
@@ -80,6 +91,7 @@ export async function POST(request: Request) {
         type: "charity";
         verified: boolean;
         capacity: number;
+        reservedServings?: number;
         lat: number;
         lng: number;
         pickupLeadMinutes: number;
@@ -103,6 +115,7 @@ export async function POST(request: Request) {
       type: c.type,
       verified: c.verified,
       capacity: c.capacity,
+      reservedServings: c.reservedServings,
       lat: c.lat,
       lng: c.lng,
       pickupLeadMinutes: c.pickupLeadMinutes,
@@ -110,7 +123,7 @@ export async function POST(request: Request) {
     now,
   );
 
-  const bundle = anonymizeTopMatches(eligible, 3);
+  const bundle = anonymizeTopMatches(eligible, access.user.role === "charity" ? 1 : 3);
   const publicMatches = bundle.topMatches.map(({ evidenceId, match }) => ({
     evidenceId,
     charityId: match.charityId,

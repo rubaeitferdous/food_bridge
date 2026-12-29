@@ -2,6 +2,7 @@ import { runAgent } from "@/lib/ai/agent";
 import { complete } from "@/lib/ai/gateway";
 import { consumeAiQuota } from "@/lib/ai/quota";
 import { formatDeliveryBrief, selectTodaysPickups } from "@/lib/delivery-brief";
+import { redactFoodNotes } from "@/lib/ai/tools/listing-rules";
 import { requireApiRole } from "@/lib/permissions";
 import { listVolunteerDeliveries } from "@/lib/services/deliveries";
 
@@ -38,7 +39,7 @@ export async function POST() {
 
   const facts = pickups.map((pickup, index) => ({
     id: `E${index + 1}`,
-    text: `Pickup ${index + 1}: ${pickup.title}, ${pickup.listingServings} servings, deadline ${pickup.pickupDeadline}, status ${pickup.status}.`,
+    text: `Pickup ${index + 1}: ${redactFoodNotes(pickup.title)}, ${pickup.listingServings} servings, deadline ${pickup.pickupDeadline}, status ${pickup.status}.`,
   }));
   const run = await runAgent({
     task: "Create a concise volunteer delivery brief for today. Keep the supplied deadline order, call out the earliest pickup first, and use only the listed food, serving, time, and status facts. Do not infer travel time, addresses, or safety.",
@@ -52,6 +53,8 @@ export async function POST() {
 
   return Response.json({
     mode: "live",
+    provider: run.provider,
+    model: run.model,
     generatedAt: run.generatedAt,
     brief: run.output.summary,
     pickups,

@@ -16,7 +16,7 @@ export async function requireApiUser() {
 export async function requireApiRole(roles: readonly UserRole[]) {
   const result = await requireApiUser();
   if ("response" in result) return result;
-  if (!roles.includes(result.user.role as UserRole)) {
+  if (!result.user.role || !roles.includes(result.user.role as UserRole)) {
     return {
       response: Response.json({ error: "You do not have permission for this action." }, { status: 403 }),
     } as const;

@@ -7,7 +7,7 @@ export function SurplusPatternCard({ listings }: { listings: DonorListingDto[] }
     status: item.status,
   })));
 
-  if (pattern.totalListings < 3 || !pattern.mostCommonDay) return null;
+  if (pattern.totalListings < 4 || !pattern.mostCommonDay) return null;
 
   return (
     <aside style={cardStyle}>

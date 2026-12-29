@@ -19,6 +19,7 @@ export function VolunteerDeliveriesPanel({
   const [filter, setFilter] = useState<FilterKey>("active");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pickupCodes, setPickupCodes] = useState<Record<string, string>>({});
+  const [failureReasons, setFailureReasons] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<{ type: "error" | "success"; text: string } | null>(null);
 
   const visible = useMemo(() => {
@@ -29,7 +30,7 @@ export function VolunteerDeliveriesPanel({
 
   async function advance(
     delivery: DeliverySummaryDto,
-    nextStatus: "picked_up" | "delivered",
+    nextStatus: "picked_up" | "delivered" | "failed",
   ) {
     setBusyId(delivery.id);
     setNotice(null);
@@ -41,6 +42,7 @@ export function VolunteerDeliveriesPanel({
           status: nextStatus,
           ...(nextStatus === "picked_up" ? { pickupCode: pickupCodes[delivery.id] ?? "" } : {}),
           ...(nextStatus === "delivered" ? { deliveredServings: delivery.listingServings } : {}),
+          ...(nextStatus === "failed" ? { failureReason: failureReasons[delivery.id] ?? "" } : {}),
         }),
       });
       const payload = await response.json();
@@ -59,7 +61,9 @@ export function VolunteerDeliveriesPanel({
         text:
           nextStatus === "picked_up"
             ? `Marked "${delivery.listingTitle}" as picked up.`
-            : `Marked "${delivery.listingTitle}" as delivered (${payload.delivery.deliveredServings} servings).`,
+            : nextStatus === "delivered"
+              ? `Marked "${delivery.listingTitle}" as delivered (${payload.delivery.deliveredServings} servings).`
+              : `Reported "${delivery.listingTitle}" as a failed delivery.`,
       });
       router.refresh();
     } catch {
@@ -146,6 +150,16 @@ export function VolunteerDeliveriesPanel({
                   ? ` · Pickup by ${formatDhakaDateTime(delivery.pickupDeadline)}`
                   : ""}
               </p>
+              {delivery.pickupAddress && (
+                <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>
+                  Pickup address: <strong style={{ color: "var(--ink)" }}>{delivery.pickupAddress}</strong>
+                </p>
+              )}
+              {delivery.failureReason && (
+                <p role="alert" style={{ margin: 0, color: "#991b1b", fontSize: 13 }}>
+                  Failure reason: {delivery.failureReason}
+                </p>
+              )}
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
                 <StepPill label="Claimed" done when={delivery.claimedAt} />
                 <StepPill label="Assigned" done when={delivery.assignedAt} />
@@ -159,6 +173,7 @@ export function VolunteerDeliveriesPanel({
                   done={delivery.status === "delivered"}
                   when={delivery.deliveredAt ?? undefined}
                 />
+                {delivery.status === "failed" && <StepPill label="Failed" done />}
               </div>
             </div>
 
@@ -170,12 +185,12 @@ export function VolunteerDeliveriesPanel({
                     <input
                       inputMode="numeric"
                       autoComplete="one-time-code"
-                      maxLength={6}
+                      maxLength={4}
                       value={pickupCodes[delivery.id] ?? ""}
                       onChange={(event) =>
                         setPickupCodes((current) => ({
                           ...current,
-                          [delivery.id]: event.target.value.replace(/\D/g, "").slice(0, 6),
+                          [delivery.id]: event.target.value.replace(/\D/g, "").slice(0, 4),
                         }))
                       }
                       style={codeInputStyle}
@@ -183,7 +198,7 @@ export function VolunteerDeliveriesPanel({
                   </label>
                   <button
                     type="button"
-                    disabled={busyId === delivery.id || (pickupCodes[delivery.id] ?? "").length !== 6}
+                    disabled={busyId === delivery.id || (pickupCodes[delivery.id] ?? "").length !== 4}
                     onClick={() => void advance(delivery, "picked_up")}
                     className="button"
                     style={{
@@ -191,7 +206,7 @@ export function VolunteerDeliveriesPanel({
                       color: "#fff",
                       border: 0,
                       cursor:
-                        busyId === delivery.id || (pickupCodes[delivery.id] ?? "").length !== 6
+                        busyId === delivery.id || (pickupCodes[delivery.id] ?? "").length !== 4
                           ? "not-allowed"
                           : "pointer",
                     }}
@@ -215,6 +230,34 @@ export function VolunteerDeliveriesPanel({
                 >
                   {busyId === delivery.id ? "Updating…" : "Mark delivered"}
                 </button>
+              )}
+              {(delivery.status === "assigned" || delivery.status === "picked_up") && (
+                <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+                  <label style={{ display: "grid", gap: 5, fontSize: 12, fontWeight: 600 }}>
+                    Report a failed delivery
+                    <textarea
+                      value={failureReasons[delivery.id] ?? ""}
+                      maxLength={500}
+                      onChange={(event) =>
+                        setFailureReasons((current) => ({
+                          ...current,
+                          [delivery.id]: event.target.value,
+                        }))
+                      }
+                      rows={2}
+                      style={{ ...codeInputStyle, resize: "vertical" }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busyId === delivery.id || !(failureReasons[delivery.id] ?? "").trim()}
+                    onClick={() => void advance(delivery, "failed")}
+                    className="button"
+                    style={{ background: "#991b1b", color: "#fff", border: 0 }}
+                  >
+                    Report failure
+                  </button>
+                </div>
               )}
               {delivery.status === "delivered" && (
                 <span

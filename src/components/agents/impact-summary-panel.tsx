@@ -1,8 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import { formatDhakaDateTime } from "@/lib/format-date";
 
-type SummaryResult = { mode: "live" | "fallback"; report: string; generatedAt: string };
+type SummaryResult = {
+  mode: "live" | "fallback";
+  provider?: string;
+  model?: string;
+  report: string;
+  generatedAt: string;
+};
 
 export function ImpactSummaryPanel() {
   const [result, setResult] = useState<SummaryResult | null>(null);
@@ -40,7 +47,12 @@ export function ImpactSummaryPanel() {
       {error && <p role="alert" style={errorStyle}>{error}</p>}
       {result && (
         <div role="status" style={{ display: "grid", gap: 6 }}>
-          <span style={modeStyle}>{result.mode === "live" ? "AI summary" : "Verified data summary"}</span>
+          <span style={modeStyle}>
+            {result.mode === "live"
+              ? `Live · ${result.provider ?? "AI"}${result.model ? ` / ${result.model}` : ""}`
+              : "Fallback"}
+            {" · "}{formatDhakaDateTime(result.generatedAt)}
+          </span>
           <p style={{ margin: 0 }}>{result.report}</p>
         </div>
       )}

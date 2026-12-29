@@ -15,6 +15,8 @@ describe("validateListingPayload", () => {
         servings: 20,
         expiresAt: "2026-12-28T15:00:00.000Z",
         pickupDeadline: "2026-12-28T14:00:00.000Z",
+        area: "Dhanmondi",
+        address: "House 4, Road 7",
         lat: 23.78,
         lng: 90.41,
         intent: "publish",
@@ -46,6 +48,17 @@ describe("validateListingPayload", () => {
     assert.equal(result.success, true);
     if (result.success) {
       assert.equal(result.data.status, "draft");
+    }
+  });
+
+  it("allows saving a completely incomplete draft", () => {
+    const result = validateListingPayload({ intent: "draft" }, NOW);
+    assert.equal(result.success, true);
+    if (result.success) {
+      assert.equal(result.data.status, "draft");
+      assert.equal(result.data.title, undefined);
+      assert.equal(result.data.expiresAt, undefined);
+      assert.equal(result.data.servings, undefined);
     }
   });
 
@@ -84,6 +97,27 @@ describe("validateListingPayload", () => {
     assert.equal(result.success, false);
     if (!result.success) {
       assert.ok(result.fieldErrors.expiresAt?.[0]?.includes("future"));
+    }
+  });
+
+  it("requires a future pickup deadline and an exact pickup location", () => {
+    const result = validateListingPayload(
+      {
+        title: "Meal box",
+        category: "Prepared meal",
+        servings: 10,
+        expiresAt: "2026-12-28T15:00:00.000Z",
+        pickupDeadline: "2026-12-28T09:00:00.000Z",
+        intent: "publish",
+      },
+      NOW,
+    );
+
+    assert.equal(result.success, false);
+    if (!result.success) {
+      assert.ok(result.fieldErrors.pickupDeadline?.[0]?.includes("future"));
+      assert.ok(result.fieldErrors.area?.length);
+      assert.ok(result.fieldErrors.address?.length);
     }
   });
 

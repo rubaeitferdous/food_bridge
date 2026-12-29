@@ -16,6 +16,7 @@ export type MatchableCharity = {
   type: "donor" | "charity";
   verified: boolean;
   capacity: number;
+  reservedServings?: number;
   lat: number;
   lng: number;
   pickupLeadMinutes: number;
@@ -49,7 +50,8 @@ export function matchCharitiesForListing(
   for (const charity of charities) {
     if (charity.type !== "charity") continue;
     if (!charity.verified) continue;
-    if (charity.capacity < listing.servings) continue;
+    const remainingCapacity = Math.max(0, charity.capacity - (charity.reservedServings ?? 0));
+    if (remainingCapacity < listing.servings) continue;
 
     const earliestArrivalMs = now.getTime() + charity.pickupLeadMinutes * 60_000;
     if (earliestArrivalMs > listing.pickupDeadline.getTime()) continue;
@@ -65,11 +67,11 @@ export function matchCharitiesForListing(
       charityId: charity.id,
       name: charity.name,
       distanceKm,
-      capacity: charity.capacity,
+      capacity: remainingCapacity,
       pickupLeadMinutes: charity.pickupLeadMinutes,
       evidence: [
         "E1: Verified charity organization",
-        `E2: Capacity ${charity.capacity} covers ${listing.servings} servings`,
+        `E2: Remaining capacity ${remainingCapacity} covers ${listing.servings} servings`,
         `E3: ${distanceKm} km away; ${charity.pickupLeadMinutes} min pickup lead meets deadline`,
       ],
     });
@@ -87,10 +89,11 @@ export function matchCharitiesForListing(
 }
 
 export function canTransitionDeliveryStatus(
-  current: "assigned" | "picked_up" | "delivered",
-  next: "picked_up" | "delivered",
+  current: "assigned" | "picked_up" | "delivered" | "failed",
+  next: "picked_up" | "delivered" | "failed",
 ): boolean {
   if (current === "assigned" && next === "picked_up") return true;
   if (current === "picked_up" && next === "delivered") return true;
+  if ((current === "assigned" || current === "picked_up") && next === "failed") return true;
   return false;
 }

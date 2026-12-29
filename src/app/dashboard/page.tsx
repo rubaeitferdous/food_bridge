@@ -5,6 +5,7 @@ export const instant = false;
 
 export default async function DashboardIndex() {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  if (!user) redirect("/api/auth/clear-session?next=%2Flogin");
+  if (!user.role) redirect("/onboarding");
   redirect(`/dashboard/${user.role}`);
 }

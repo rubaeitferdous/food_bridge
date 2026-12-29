@@ -1,6 +1,6 @@
 import { model, models, Model, Schema, Types } from "mongoose";
 
-export const DELIVERY_STATUSES = ["assigned", "picked_up", "delivered"] as const;
+export const DELIVERY_STATUSES = ["assigned", "picked_up", "delivered", "failed"] as const;
 export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
 
 export interface DeliveryRecord {
@@ -10,8 +10,11 @@ export interface DeliveryRecord {
   status: DeliveryStatus;
   deliveredServings: number;
   pickupCode?: string;
+  codeAttempts: number;
+  failReason?: string | null;
   pickedUpAt?: Date | null;
   deliveredAt?: Date | null;
+  failedAt?: Date | null;
 }
 
 const deliverySchema = new Schema<DeliveryRecord>(
@@ -22,8 +25,11 @@ const deliverySchema = new Schema<DeliveryRecord>(
     status: { type: String, enum: DELIVERY_STATUSES, default: "assigned", required: true },
     deliveredServings: { type: Number, min: 0, default: 0 },
     pickupCode: { type: String, select: false },
+    codeAttempts: { type: Number, min: 0, default: 0 },
+    failReason: { type: String, trim: true, maxlength: 500, default: null },
     pickedUpAt: { type: Date, default: null },
     deliveredAt: { type: Date, default: null },
+    failedAt: { type: Date, default: null },
   },
   { collection: "deliveries", timestamps: true },
 );

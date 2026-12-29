@@ -28,8 +28,8 @@ export function ExpiryCountdown({
   const hours = Math.floor(Math.max(remainingMs, 0) / 3_600_000);
   const minutes = Math.floor((Math.max(remainingMs, 0) % 3_600_000) / 60_000);
   const seconds = Math.floor((Math.max(remainingMs, 0) % 60_000) / 1000);
-  const urgent = remainingMs <= 60 * 60 * 1000;
-  const soon = remainingMs <= 4 * 60 * 60 * 1000;
+  const urgent = remainingMs < 30 * 60 * 1000;
+  const soon = remainingMs <= 2 * 60 * 60 * 1000;
 
   return (
     <span

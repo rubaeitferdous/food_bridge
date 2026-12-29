@@ -30,8 +30,11 @@ export async function POST(request: Request) {
   const question = redactFoodNotes(parsed.data.question).slice(0, 500);
   const fallbackFaq = findFaqMatch(question);
   const language = /[\u0980-\u09FF]/.test(question) ? "bn" : "en";
+  const generatedAt = new Date().toISOString();
   let selectedFaq = fallbackFaq;
   let mode: "live" | "fallback" = "fallback";
+  let provider: string | undefined;
+  let model: string | undefined;
 
   if (process.env.AI_AGENTS_ENABLED === "true") {
     const quota = await consumeAiQuota(access.user.id);
@@ -54,6 +57,8 @@ export async function POST(request: Request) {
         if (selection.success) {
           selectedFaq = HELP_FAQ.find((entry) => entry.id === selection.data.faqId) ?? fallbackFaq;
           mode = "live";
+          provider = result.provider;
+          model = result.model;
         }
       } catch {
         mode = "fallback";
@@ -64,6 +69,7 @@ export async function POST(request: Request) {
   if (!selectedFaq) {
     return Response.json({
       mode: "fallback",
+      generatedAt,
       answer:
         language === "bn"
           ? "আমি শুধু FoodBridge-এর সহায়তা FAQ থেকে উত্তর দিতে পারি। পোস্ট, দাবি, মেয়াদ বা পিকআপ সম্পর্কে জিজ্ঞাসা করুন।"
@@ -74,6 +80,9 @@ export async function POST(request: Request) {
 
   return Response.json({
     mode,
+    generatedAt,
+    ...(provider ? { provider } : {}),
+    ...(model ? { model } : {}),
     answer: language === "bn" ? selectedFaq.answerBn : selectedFaq.answer,
     source: selectedFaq.question,
   });

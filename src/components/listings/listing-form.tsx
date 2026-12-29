@@ -3,7 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { dhakaDateTimeLocalToIso, toDhakaDateTimeLocal } from "@/lib/format-date";
+import {
+  dhakaDateTimeLocalToIso,
+  formatDhakaDateTime,
+  toDhakaDateTimeLocal,
+} from "@/lib/format-date";
 import { LISTING_CATEGORIES, type ListingIntent } from "@/lib/validators/listing";
 
 type InitialListing = {
@@ -12,10 +16,12 @@ type InitialListing = {
   description: string;
   category: string;
   servings: number;
-  expiresAt: string;
-  pickupDeadline: string;
-  lat: number;
-  lng: number;
+  expiresAt: string | null;
+  pickupDeadline: string | null;
+  area: string | null;
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
   status: string;
 };
 
@@ -31,6 +37,9 @@ type DraftResult = {
 
 type PhotoDraftResult = {
   mode: "live" | "fallback";
+  provider?: string;
+  model?: string;
+  generatedAt: string;
   suggestion: { title: string; category: string } | null;
   notice: string;
 };
@@ -47,13 +56,15 @@ export function ListingForm({ mode, initial }: Props) {
   const [category, setCategory] = useState(initial?.category ?? LISTING_CATEGORIES[0]);
   const [description, setDescription] = useState(initial?.description ?? "");
   const [expiresAt, setExpiresAt] = useState(
-    initial ? toDhakaDateTimeLocal(initial.expiresAt) : "",
+    initial?.expiresAt ? toDhakaDateTimeLocal(initial.expiresAt) : "",
   );
   const [pickupDeadline, setPickupDeadline] = useState(
-    initial ? toDhakaDateTimeLocal(initial.pickupDeadline) : "",
+    initial?.pickupDeadline ? toDhakaDateTimeLocal(initial.pickupDeadline) : "",
   );
-  const [lat, setLat] = useState(initial ? String(initial.lat) : "23.78");
-  const [lng, setLng] = useState(initial ? String(initial.lng) : "90.41");
+  const [area, setArea] = useState(initial?.area ?? "");
+  const [address, setAddress] = useState(initial?.address ?? "");
+  const [lat, setLat] = useState(initial?.lat === null || initial?.lat === undefined ? "" : String(initial.lat));
+  const [lng, setLng] = useState(initial?.lng === null || initial?.lng === undefined ? "" : String(initial.lng));
   const [busyIntent, setBusyIntent] = useState<ListingIntent | null>(null);
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
@@ -142,14 +153,14 @@ export function ListingForm({ mode, initial }: Props) {
     setFieldErrors({});
     setSuccess("");
 
-    if (!expiresAt.trim()) {
+    if (intent === "publish" && !expiresAt.trim()) {
       setFieldErrors({ expiresAt: ["Expiry date and time is required."] });
       setError("Expiry date and time is required.");
       setBusyIntent(null);
       return;
     }
 
-    if (!pickupDeadline.trim()) {
+    if (intent === "publish" && !pickupDeadline.trim()) {
       setFieldErrors({ pickupDeadline: ["Pickup deadline is required."] });
       setError("Pickup deadline is required.");
       setBusyIntent(null);
@@ -161,10 +172,12 @@ export function ListingForm({ mode, initial }: Props) {
       description,
       category,
       servings: Number(servings),
-      expiresAt: dhakaDateTimeLocalToIso(expiresAt),
-      pickupDeadline: dhakaDateTimeLocalToIso(pickupDeadline),
-      lat: Number(lat),
-      lng: Number(lng),
+      expiresAt: expiresAt.trim() ? dhakaDateTimeLocalToIso(expiresAt) : "",
+      pickupDeadline: pickupDeadline.trim() ? dhakaDateTimeLocalToIso(pickupDeadline) : "",
+      area,
+      address,
+      lat: lat.trim() ? Number(lat) : "",
+      lng: lng.trim() ? Number(lng) : "",
       intent,
     };
 
@@ -328,6 +341,35 @@ export function ListingForm({ mode, initial }: Props) {
 
         <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
           <div style={fieldStyle}>
+            <label htmlFor="listing-area" style={labelStyle}>Pickup area</label>
+            <input
+              id="listing-area"
+              name="area"
+              value={area}
+              onChange={(event) => setArea(event.target.value)}
+              maxLength={120}
+              placeholder="Neighborhood or district"
+              style={inputStyle}
+            />
+            {fieldError("area") && <span style={errorTextStyle}>{fieldError("area")}</span>}
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="listing-address" style={labelStyle}>Exact pickup address</label>
+            <input
+              id="listing-address"
+              name="address"
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              maxLength={500}
+              placeholder="Street address and pickup instructions"
+              style={inputStyle}
+            />
+            {fieldError("address") && <span style={errorTextStyle}>{fieldError("address")}</span>}
+          </div>
+        </div>
+
+        <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+          <div style={fieldStyle}>
             <label htmlFor="listing-lat" style={labelStyle}>Pickup latitude</label>
             <input
               id="listing-lat"
@@ -432,6 +474,7 @@ export function ListingForm({ mode, initial }: Props) {
               {draftResult.mode === "live"
                 ? `Live · ${draftResult.provider ?? "AI"} (${draftResult.model ?? "model"})`
                 : "Fallback · verified facts"}
+              {" · "}{formatDhakaDateTime(draftResult.generatedAt)}
             </span>
           )}
         </div>
@@ -502,7 +545,7 @@ export function ListingForm({ mode, initial }: Props) {
       <aside style={{ ...cardStyle, gap: 12 }}>
         <h2 style={{ margin: 0, fontSize: 16 }}>Photo-assisted drafting</h2>
         <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>
-          Requesting suggestions sends this photo to your configured AI provider. Suggestions are never applied automatically and do not assess safety.
+          Use a JPEG, PNG, or WebP up to 2 MB. Avoid people or documents. The photo is stripped of metadata before it is sent to your configured AI provider. Suggestions are never applied automatically and do not assess safety.
         </p>
         <input
           type="file"
@@ -526,6 +569,12 @@ export function ListingForm({ mode, initial }: Props) {
         {photoError && <p role="alert" style={errorTextStyle}>{photoError}</p>}
         {photoResult && (
           <div role="status" style={{ display: "grid", gap: 8 }}>
+            <p style={{ margin: 0, color: "var(--muted)", fontSize: 12 }}>
+              {photoResult.mode === "live"
+                ? `Live · ${photoResult.provider ?? "AI"}${photoResult.model ? ` / ${photoResult.model}` : ""}`
+                : "Fallback"}
+              {" · "}{formatDhakaDateTime(photoResult.generatedAt)}
+            </p>
             <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>{photoResult.notice}</p>
             {photoResult.suggestion && (
               <>

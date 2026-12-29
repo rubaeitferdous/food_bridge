@@ -1,9 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { formatDhakaDateTime } from "@/lib/format-date";
 
 type BriefResult = {
   mode: "live" | "fallback";
+  provider?: string;
+  model?: string;
+  generatedAt: string;
   brief: string;
   pickups: Array<{ id: string; title: string; pickupDeadline: string | null; status: string }>;
 };
@@ -44,7 +48,12 @@ export function DeliveryBriefPanel() {
       {error && <p role="alert" style={errorStyle}>{error}</p>}
       {result && (
         <div role="status" style={{ display: "grid", gap: 8 }}>
-          <span style={modeStyle}>{result.mode === "live" ? "AI brief" : "Schedule summary"}</span>
+          <span style={modeStyle}>
+            {result.mode === "live"
+              ? `Live · ${result.provider ?? "AI"}${result.model ? ` / ${result.model}` : ""}`
+              : "Fallback"}
+            {" · "}{formatDhakaDateTime(result.generatedAt)}
+          </span>
           <p style={{ margin: 0 }}>{result.brief}</p>
           {result.pickups.length > 0 && (
             <ol style={{ margin: 0, paddingLeft: 20 }}>

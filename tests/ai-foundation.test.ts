@@ -26,18 +26,23 @@ describe("AI gateway", () => {
   });
 
   it("returns ChatResult on valid response when enabled", async () => {
+    let requestBody: { max_tokens?: number } | undefined;
     const result = await complete(
       "system",
       "data",
       { AI_AGENTS_ENABLED: "true", AI_PROVIDER: "openrouter", OPENROUTER_API_KEY: "test-key" },
-      mockFetch(200, {
-        model: "openrouter/free",
-        choices: [{ message: { content: "ok" } }],
-      }),
+      (async (_input, init) => {
+        requestBody = JSON.parse(String(init?.body)) as { max_tokens?: number };
+        return new Response(JSON.stringify({
+          model: "openrouter/free",
+          choices: [{ message: { content: "ok" } }],
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }) as typeof fetch,
     );
     assert.equal(result.text, "ok");
     assert.equal(result.provider, "openrouter");
     assert.equal(result.model, "openrouter/free");
+    assert.equal(requestBody?.max_tokens, 450);
   });
 
   it("retries backup provider on 500 but not on 429", async () => {
@@ -96,7 +101,7 @@ describe("AI gateway", () => {
     assert.equal(rateLimitCalls, 1);
   });
 
-  it("retries the primary provider once when a free-router response has no usable output", async () => {
+  it("does not retry or fail over when provider output is unusable", async () => {
     let calls = 0;
     const flakyFetch: typeof fetch = (async () => {
       calls += 1;
@@ -112,14 +117,20 @@ describe("AI gateway", () => {
       );
     }) as unknown as typeof fetch;
 
-    const result = await complete(
+    await assert.rejects(() => complete(
       "system",
       "data",
-      { AI_AGENTS_ENABLED: "true", AI_PROVIDER: "openrouter", OPENROUTER_API_KEY: "test-key" },
+      {
+        AI_AGENTS_ENABLED: "true",
+        AI_PROVIDER: "openrouter",
+        OPENROUTER_API_KEY: "test-key",
+        AI_FALLBACK_PROVIDER: "groq",
+        GROQ_API_KEY: "backup-key",
+        GROQ_MODEL: "backup-model",
+      },
       flakyFetch,
-    );
-    assert.equal(result.text, "recovered");
-    assert.equal(calls, 2);
+    ), ProviderError);
+    assert.equal(calls, 1);
   });
 
   it("never retries the primary provider on 401 or 402", async () => {
@@ -216,28 +227,18 @@ describe("AI agent runner & validation", () => {
     assert.equal(result.output.summary, "Eligible match found");
   });
 
-  it("retries once when model output fails validation, then succeeds", async () => {
+  it("uses the fallback when model output fails validation without retrying", async () => {
     let calls = 0;
     const result = await runAgent({
       task: "Explain matches",
       read: async () => facts,
       complete: async () => {
         calls += 1;
-        return calls === 1
-          ? { text: "not json", provider: "openrouter", model: "test-model" }
-          : {
-              text: JSON.stringify({
-                summary: "Recovered",
-                suggestions: [{ text: "Capacity fits", evidenceIds: ["E2"] }],
-              }),
-              provider: "openrouter",
-              model: "test-model",
-            };
+        return { text: "not json", provider: "openrouter", model: "test-model" };
       },
     });
-    assert.equal(result.mode, "live");
-    assert.equal(result.output.summary, "Recovered");
-    assert.equal(calls, 2);
+    assert.equal(result.mode, "fallback");
+    assert.equal(calls, 1);
   });
 
   it("does not retry inside runAgent when the gateway call already failed", async () => {

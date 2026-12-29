@@ -3,15 +3,23 @@ import { requireApiRole } from "@/lib/permissions";
 import { updateDeliveryStatus } from "@/lib/services/deliveries";
 
 const updateSchema = z.object({
-  status: z.enum(["picked_up", "delivered"]),
+  status: z.enum(["picked_up", "delivered", "failed"]),
   deliveredServings: z.coerce.number().int().min(0).max(10000).optional(),
-  pickupCode: z.string().regex(/^\d{6}$/).optional(),
+  pickupCode: z.string().regex(/^\d{4}$/).optional(),
+  failureReason: z.string().trim().min(1).max(500).optional(),
 }).superRefine((value, context) => {
   if (value.status === "picked_up" && !value.pickupCode) {
     context.addIssue({
       code: "custom",
       path: ["pickupCode"],
-      message: "A six-digit pickup code is required to confirm handover.",
+      message: "A four-digit pickup code is required to confirm handover.",
+    });
+  }
+  if (value.status === "failed" && !value.failureReason) {
+    context.addIssue({
+      code: "custom",
+      path: ["failureReason"],
+      message: "A reason is required when delivery fails.",
     });
   }
 });
@@ -34,7 +42,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     return Response.json(
       {
         error:
-          "Provide a valid status, a six-digit pickupCode when marking picked up, and whole deliveredServings when marking delivered.",
+          "Provide a valid status, a four-digit pickupCode when marking picked up, whole deliveredServings when marking delivered, or a failureReason when marking failed.",
       },
       { status: 400 },
     );
@@ -47,6 +55,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     parsed.data.status,
     parsed.data.deliveredServings,
     parsed.data.pickupCode,
+    parsed.data.failureReason,
   );
 
   if (!result.ok) {

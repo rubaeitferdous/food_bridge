@@ -1,8 +1,16 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { formatDhakaDateTime } from "@/lib/format-date";
 
-type HelpAnswer = { answer: string; source: string; mode: "live" | "fallback" };
+type HelpAnswer = {
+  answer: string;
+  source: string;
+  mode: "live" | "fallback";
+  provider?: string;
+  model?: string;
+  generatedAt: string;
+};
 
 export function HelpAssistant() {
   const [question, setQuestion] = useState("");
@@ -55,7 +63,10 @@ export function HelpAssistant() {
         <div role="status" style={{ display: "grid", gap: 4 }}>
           <p style={{ margin: 0 }}>{answer.answer}</p>
           <small style={{ color: "var(--muted)" }}>
-            From: {answer.source}{answer.mode === "fallback" ? " · FAQ match" : " · AI-selected FAQ"}
+            From: {answer.source} · {answer.mode === "fallback"
+              ? "Fallback"
+              : `Live · ${answer.provider ?? "AI"}${answer.model ? ` / ${answer.model}` : ""}`}
+            {" · "}{formatDhakaDateTime(answer.generatedAt)}
           </small>
         </div>
       )}

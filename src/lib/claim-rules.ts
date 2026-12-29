@@ -2,12 +2,14 @@ export type ClaimOrgSnapshot = {
   type: "donor" | "charity";
   verified: boolean;
   capacity: number;
+  reservedServings: number;
 };
 
 export type ClaimListingSnapshot = {
   status: string;
   servings: number;
   expiresAt: Date;
+  pickupDeadline: Date;
 };
 
 export type ClaimEligibilityResult =
@@ -63,11 +65,20 @@ export function evaluateClaimEligibility(
     };
   }
 
-  if (org.capacity < listing.servings) {
+  if (listing.pickupDeadline.getTime() <= now.getTime()) {
     return {
       eligible: false,
       status: 409,
-      error: `This listing requires ${listing.servings} servings, which exceeds your organization capacity of ${org.capacity}.`,
+      error: "The pickup deadline has passed.",
+    };
+  }
+
+  const remainingCapacity = Math.max(0, org.capacity - org.reservedServings);
+  if (remainingCapacity < listing.servings) {
+    return {
+      eligible: false,
+      status: 409,
+      error: `This listing requires ${listing.servings} servings, but only ${remainingCapacity} servings of capacity remain.`,
     };
   }
 

@@ -12,6 +12,9 @@ export type ListingDraftInput = {
 
 const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const PHONE_PATTERN = /(?:\+?\d[\d\s\-()]{6,}\d)/g;
+const COORDINATE_PATTERN = /-?\d{1,3}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}/g;
+const ADDRESS_PATTERN = /\b(?:address|pickup location|located at|meet at)\s*[:,-]?\s*[^.!?\n]+/gi;
+const NAME_INTRO_PATTERN = /\b(?:my name is|i am|i'm|contact|ask for|donor is)\s+[\p{L}'-]+(?:\s+[\p{L}'-]+){0,2}/giu;
 const BANGLA_DIGITS = "০১২৩৪৫৬৭৮৯";
 
 function toBanglaDigits(value: number): string {
@@ -26,6 +29,9 @@ export function redactFoodNotes(text: string): string {
   return text
     .replace(EMAIL_PATTERN, "[redacted email]")
     .replace(PHONE_PATTERN, "[redacted phone]")
+    .replace(COORDINATE_PATTERN, "[redacted coordinates]")
+    .replace(ADDRESS_PATTERN, "[redacted address]")
+    .replace(NAME_INTRO_PATTERN, "[redacted name]")
     .trim()
     .slice(0, 600);
 }

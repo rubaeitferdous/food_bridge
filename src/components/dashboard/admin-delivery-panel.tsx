@@ -15,11 +15,13 @@ export function AdminDeliveryPanel({
   const [overview, setOverview] = useState(initialOverview);
   const [selectedVolunteers, setSelectedVolunteers] = useState<Record<string, string>>({});
   const [busyListingId, setBusyListingId] = useState<string | null>(null);
+  const [busyDeliveryId, setBusyDeliveryId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "error" | "success"; text: string } | null>(null);
 
   async function assign(listingId: string) {
+    const currentAssignment = overview.deliveries.find((delivery) => delivery.listingId === listingId);
     const volunteerId =
-      selectedVolunteers[listingId] || overview.volunteers[0]?.id || "";
+      selectedVolunteers[listingId] || currentAssignment?.volunteerId || overview.volunteers[0]?.id || "";
     if (!volunteerId) {
       setNotice({ type: "error", text: "No volunteer accounts are available to assign." });
       return;
@@ -42,7 +44,10 @@ export function AdminDeliveryPanel({
       setOverview((current) => ({
         ...current,
         unassignedClaims: current.unassignedClaims.filter((c) => c.listingId !== listingId),
-        deliveries: [payload.delivery, ...current.deliveries],
+        deliveries: [
+          payload.delivery,
+          ...current.deliveries.filter((item) => item.id !== payload.delivery.id),
+        ],
       }));
       setNotice({
         type: "success",
@@ -53,6 +58,25 @@ export function AdminDeliveryPanel({
       setNotice({ type: "error", text: "Network error while assigning volunteer." });
     } finally {
       setBusyListingId(null);
+    }
+  }
+
+  async function resetPickupCode(deliveryId: string) {
+    setBusyDeliveryId(deliveryId);
+    setNotice(null);
+    try {
+      const response = await fetch(`/api/deliveries/${deliveryId}/reset-code`, { method: "POST" });
+      const payload = await response.json();
+      if (!response.ok) {
+        setNotice({ type: "error", text: payload.error ?? "Could not reset pickup code." });
+        return;
+      }
+      setNotice({ type: "success", text: "Pickup code reset. The donor can now see the new code." });
+      router.refresh();
+    } catch {
+      setNotice({ type: "error", text: "Network error while resetting pickup code." });
+    } finally {
+      setBusyDeliveryId(null);
     }
   }
 
@@ -75,6 +99,14 @@ export function AdminDeliveryPanel({
           <KpiCard label="Servings delivered" value={impact.totalDeliveredServings} />
           <KpiCard label="Verified charities" value={impact.verifiedCharities} />
         </div>
+        <a
+          href="/api/admin/export"
+          download
+          className="button button-white"
+          style={{ display: "inline-flex", marginTop: 12 }}
+        >
+          Export listings CSV
+        </a>
       </section>
 
       <ImpactSummaryPanel />
@@ -176,6 +208,7 @@ export function AdminDeliveryPanel({
                     <th style={thStyle}>Volunteer</th>
                     <th style={thStyle}>Status</th>
                     <th style={thStyle}>Delivered</th>
+                    <th style={thStyle}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -187,6 +220,52 @@ export function AdminDeliveryPanel({
                       <td style={tdStyle}>{d.status}</td>
                       <td style={tdStyle}>
                         {d.status === "delivered" ? `${d.deliveredServings} servings` : "—"}
+                      </td>
+                      <td style={tdStyle}>
+                        {d.status === "assigned" && (
+                          <div style={{ display: "grid", gap: 6 }}>
+                            <select
+                              aria-label={`Reassign volunteer for ${d.listingTitle}`}
+                              value={selectedVolunteers[d.listingId] ?? d.volunteerId}
+                              onChange={(event) =>
+                                setSelectedVolunteers((current) => ({
+                                  ...current,
+                                  [d.listingId]: event.target.value,
+                                }))
+                              }
+                              style={selectStyle}
+                            >
+                              {overview.volunteers.map((volunteer) => (
+                                <option key={volunteer.id} value={volunteer.id}>
+                                  {volunteer.name}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={busyListingId === d.listingId}
+                              onClick={() => void assign(d.listingId)}
+                              className="button"
+                              style={{ minHeight: 34, padding: "6px 10px" }}
+                            >
+                              {busyListingId === d.listingId ? "Updating…" : "Reassign"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyDeliveryId === d.id}
+                              onClick={() => void resetPickupCode(d.id)}
+                              className="button"
+                              style={{ minHeight: 34, padding: "6px 10px" }}
+                            >
+                              {busyDeliveryId === d.id ? "Resetting…" : "Reset pickup code"}
+                            </button>
+                          </div>
+                        )}
+                        {d.failureReason && (
+                          <span title={d.failureReason} style={{ display: "block", color: "#991b1b", fontSize: 12 }}>
+                            Failure: {d.failureReason}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}

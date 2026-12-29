@@ -62,7 +62,11 @@ export function CharityBrowsePanel({
 
   useEffect(() => {
     let active = true;
+    let refreshing = false;
+    let timer: number | undefined;
     async function refreshListings() {
+      if (!active || document.hidden || refreshing) return;
+      refreshing = true;
       try {
         const response = await fetch("/api/listings/available", { cache: "no-store" });
         const payload = await response.json();
@@ -106,14 +110,40 @@ export function CharityBrowsePanel({
             text: error instanceof Error ? error.message : "Could not refresh available food.",
           });
         }
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    function stopPolling() {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    }
+
+    function startPolling() {
+      if (timer === undefined && !document.hidden) {
+        timer = window.setInterval(() => void refreshListings(), 10_000);
+      }
+    }
+
+    function handleVisibilityChange() {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        void refreshListings();
+        startPolling();
       }
     }
 
     void refreshListings();
-    const timer = window.setInterval(() => void refreshListings(), 5000);
+    startPolling();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      stopPolling();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, []);
 
@@ -270,6 +300,11 @@ export function CharityBrowsePanel({
         >
           <strong>{organization.name}</strong> is pending admin verification. You can browse available food,
           but claiming is enabled only after verification.
+          {organization.rejectReason && (
+            <span style={{ display: "block", marginTop: 6 }}>
+              Admin feedback: {organization.rejectReason}
+            </span>
+          )}
         </div>
       )}
 

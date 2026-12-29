@@ -2,10 +2,17 @@ import "server-only";
 
 import { Types } from "mongoose";
 import { connectToDatabase } from "@/lib/db";
+import { calculateDistanceKm } from "@/lib/geo";
 import { ensureAssignedPickupCodes } from "@/lib/services/pickup-codes";
+import {
+  createUserNotifications,
+  getUserIdsByRole,
+} from "@/lib/services/notifications";
 import type { ValidatedListingInput } from "@/lib/validators/listing";
 import { DeliveryModel } from "@/models/delivery";
 import { ListingModel, type ListingStatus } from "@/models/listing";
+import { OrganizationModel } from "@/models/organization";
+import { UserModel } from "@/models/user";
 
 export type EffectiveListingStatus = ListingStatus | "expired";
 
@@ -15,10 +22,12 @@ export type DonorListingDto = {
   description: string;
   category: string;
   servings: number;
-  expiresAt: string;
-  pickupDeadline: string;
-  lat: number;
-  lng: number;
+  expiresAt: string | null;
+  pickupDeadline: string | null;
+  area: string | null;
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
   pickupCode: string | null;
   status: ListingStatus;
   effectiveStatus: EffectiveListingStatus;
@@ -30,15 +39,18 @@ export type DonorListingDto = {
 type LeanListing = {
   _id: Types.ObjectId;
   donorId: Types.ObjectId;
-  title: string;
+  title?: string;
   description?: string;
-  category: string;
-  servings: number;
-  expiresAt: Date;
-  pickupDeadline: Date;
-  lat: number;
-  lng: number;
+  category?: string;
+  servings?: number;
+  expiresAt?: Date;
+  pickupDeadline?: Date;
+  area?: string | null;
+  address?: string | null;
+  lat?: number;
+  lng?: number;
   status: ListingStatus;
+  pickupCode?: string;
   createdAt?: Date;
   updatedAt?: Date;
 };
@@ -49,17 +61,21 @@ function toDonorListingDto(
   deliveredServings = 0,
   pickupCode: string | null = null,
 ): DonorListingDto {
-  const isExpired = doc.status === "available" && doc.expiresAt.getTime() <= now.getTime();
+  const isExpired =
+    ["draft", "available", "claimed"].includes(doc.status) &&
+    Boolean(doc.expiresAt && doc.expiresAt.getTime() <= now.getTime());
   return {
     id: doc._id.toString(),
-    title: doc.title,
+    title: doc.title ?? "",
     description: doc.description ?? "",
-    category: doc.category,
-    servings: doc.servings,
-    expiresAt: doc.expiresAt.toISOString(),
-    pickupDeadline: doc.pickupDeadline.toISOString(),
-    lat: doc.lat,
-    lng: doc.lng,
+    category: doc.category ?? "",
+    servings: doc.servings ?? 0,
+    expiresAt: doc.expiresAt?.toISOString() ?? null,
+    pickupDeadline: doc.pickupDeadline?.toISOString() ?? null,
+    area: doc.area ?? null,
+    address: doc.address ?? null,
+    lat: doc.lat ?? null,
+    lng: doc.lng ?? null,
     pickupCode: doc.status === "claimed" || doc.status === "picked_up" ? pickupCode : null,
     status: doc.status,
     effectiveStatus: isExpired ? "expired" : doc.status,
@@ -100,6 +116,7 @@ export async function listDonorListings(donorId: string): Promise<DonorListingDt
   await connectToDatabase();
   const docs = await ListingModel.find({ donorId: new Types.ObjectId(donorId) })
     .sort({ createdAt: -1 })
+    .select("+pickupCode")
     .lean<LeanListing[]>();
   const now = new Date();
   const [delivered, pickupCodes] = await Promise.all([
@@ -111,7 +128,7 @@ export async function listDonorListings(donorId: string): Promise<DonorListingDt
       doc,
       now,
       delivered.get(doc._id.toString()) ?? 0,
-      pickupCodes.get(doc._id.toString()) ?? null,
+      doc.pickupCode ?? pickupCodes.get(doc._id.toString()) ?? null,
     ),
   );
 }
@@ -125,7 +142,7 @@ export async function getDonorListingById(
   const doc = await ListingModel.findOne({
     _id: new Types.ObjectId(listingId),
     donorId: new Types.ObjectId(donorId),
-  }).lean<LeanListing | null>();
+  }).select("+pickupCode").lean<LeanListing | null>();
   if (!doc) return null;
   const [delivered, pickupCodes] = await Promise.all([
     doc.status === "delivered" ? getDeliveredServingsByListing([doc._id]) : Promise.resolve(new Map<string, number>()),
@@ -135,7 +152,7 @@ export async function getDonorListingById(
     doc,
     new Date(),
     delivered.get(doc._id.toString()) ?? 0,
-    pickupCodes.get(doc._id.toString()) ?? null,
+    doc.pickupCode ?? pickupCodes.get(doc._id.toString()) ?? null,
   );
 }
 
@@ -155,12 +172,38 @@ export async function createDonorListing(
     servings: input.servings,
     expiresAt: input.expiresAt,
     pickupDeadline: input.pickupDeadline,
+    area: input.area,
+    address: input.address,
     lat: input.lat,
     lng: input.lng,
     status: input.status,
     claimedBy: null,
     claimedAt: null,
   });
+  if (input.status === "available") {
+    const organizations = await OrganizationModel.find({ type: "charity", verified: true })
+      .select("_id lat lng")
+      .lean<Array<{ _id: Types.ObjectId; lat: number; lng: number }>>();
+    const nearbyIds = organizations
+      .filter((organization) =>
+        calculateDistanceKm(input.lat, input.lng, organization.lat, organization.lng) <= 10,
+      )
+      .map((organization) => organization._id);
+    const recipients = nearbyIds.length
+      ? await UserModel.find({ role: "charity", organizationId: { $in: nearbyIds } })
+          .select("_id")
+          .lean<Array<{ _id: Types.ObjectId }>>()
+      : [];
+    await createUserNotifications(
+      recipients.map((user) => user._id.toString()),
+      {
+        type: "listing_published",
+        listingId: created._id.toString(),
+        title: "New food nearby",
+        message: `${created.title} is available near your organization.`,
+      },
+    );
+  }
   return toDonorListingDto(created.toObject() as LeanListing, new Date());
 }
 
@@ -187,6 +230,41 @@ export async function updateDonorListing(
     return { ok: false, reason: "not_editable" };
   }
 
+  if (input.status === "cancelled") {
+    const cancelled = await ListingModel.findOneAndUpdate(
+      {
+        _id: new Types.ObjectId(listingId),
+        donorId: new Types.ObjectId(donorId),
+        status: { $in: ["draft", "available"] },
+      },
+      { $set: { status: "cancelled" } },
+      { returnDocument: "after" },
+    ).lean<LeanListing | null>();
+    if (!cancelled) return { ok: false, reason: "not_editable" };
+
+    await createUserNotifications(await getUserIdsByRole("admin"), {
+      type: "listing_cancelled",
+      listingId,
+      title: "Food listing cancelled",
+      message: `${cancelled.title ?? "A food listing"} was cancelled by its donor.`,
+    });
+    return { ok: true, listing: toDonorListingDto(cancelled, new Date()) };
+  }
+
+  const optionalFields = {
+    title: input.title,
+    category: input.category,
+    servings: input.servings,
+    expiresAt: input.expiresAt,
+    pickupDeadline: input.pickupDeadline,
+    lat: input.lat,
+    lng: input.lng,
+  };
+  const unsetFields = Object.fromEntries(
+    Object.entries(optionalFields)
+      .filter(([, value]) => value === undefined)
+      .map(([key]) => [key, 1]),
+  );
   const updated = await ListingModel.findOneAndUpdate(
     {
       _id: new Types.ObjectId(listingId),
@@ -195,16 +273,15 @@ export async function updateDonorListing(
     },
     {
       $set: {
-        title: input.title,
         description: input.description,
-        category: input.category,
-        servings: input.servings,
-        expiresAt: input.expiresAt,
-        pickupDeadline: input.pickupDeadline,
-        lat: input.lat,
-        lng: input.lng,
+        area: input.area,
+        address: input.address,
         status: input.status,
+        ...Object.fromEntries(
+          Object.entries(optionalFields).filter(([, value]) => value !== undefined),
+        ),
       },
+      ...(Object.keys(unsetFields).length > 0 ? { $unset: unsetFields } : {}),
     },
     { returnDocument: "after", runValidators: true },
   ).lean<LeanListing | null>();

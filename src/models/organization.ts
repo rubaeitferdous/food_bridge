@@ -8,7 +8,9 @@ export interface OrganizationRecord {
   name: string;
   type: OrganizationType;
   verified: boolean;
+  rejectReason?: string | null;
   capacity: number;
+  reservedServings: number;
   lat: number;
   lng: number;
   pickupLeadMinutes: number;
@@ -20,7 +22,9 @@ const organizationSchema = new Schema<OrganizationRecord>(
     name: { type: String, required: true, trim: true, maxlength: 160 },
     type: { type: String, enum: ORGANIZATION_TYPES, required: true },
     verified: { type: Boolean, default: false },
+    rejectReason: { type: String, trim: true, maxlength: 500, default: null },
     capacity: { type: Number, min: 0, default: 0 },
+    reservedServings: { type: Number, min: 0, default: 0 },
     lat: { type: Number, required: true, min: -90, max: 90 },
     lng: { type: Number, required: true, min: -180, max: 180 },
     pickupLeadMinutes: { type: Number, min: 0, default: 0 },

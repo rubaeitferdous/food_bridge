@@ -212,9 +212,10 @@ async function seed() {
   const hasVerifiedAndUnverifiedCharity =
     storedCharities.some((organization) => organization.verified) &&
     storedCharities.some((organization) => !organization.verified);
+  const verificationNow = new Date();
   const hasFreshAndExpiredListing =
-    storedListings.some((listing) => listing.expiresAt > new Date()) &&
-    storedListings.some((listing) => listing.expiresAt <= new Date());
+    storedListings.some((listing) => listing.expiresAt && listing.expiresAt > verificationNow) &&
+    storedListings.some((listing) => listing.expiresAt && listing.expiresAt <= verificationNow);
 
   if (
     storedUsers.length !== userSeeds.length ||

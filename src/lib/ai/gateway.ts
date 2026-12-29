@@ -8,8 +8,8 @@ export type ImageInput = { mimeType: "image/jpeg" | "image/png" | "image/webp"; 
 
 const valid = new Set<string>(["openrouter", "groq", "nvidia", "gemini", "ollama"]);
 
-const DEFAULT_TIMEOUT_MS = 10_000;
-const MAX_OUTPUT_TOKENS = 800;
+const DEFAULT_TIMEOUT_MS = 8_000;
+const MAX_OUTPUT_TOKENS = 450;
 
 export function config(
   name: string,
@@ -151,20 +151,13 @@ async function completeRequest(
     return await call(first, system, data, fetcher, timeoutMs, image);
   } catch (error) {
     const backup = config(env.AI_FALLBACK_PROVIDER || "", env);
-    // An HTTP 200 with an unusable payload is a transient routing artifact of
-    // the free router, not a quota or auth problem, so it is safe to retry.
-    const unusableOutput =
-      error instanceof ProviderError &&
-      (error.message === "No usable output" || error.message === "Invalid provider response");
-    if (!(error instanceof ProviderError) || (!error.retryable && !unusableOutput)) {
+    if (!(error instanceof ProviderError) || !error.retryable) {
       throw error;
     }
     if (backup && backup.provider !== first.provider) {
       return call(backup, system, data, fetcher, timeoutMs, image);
     }
-    // Free routers can time out or route to a truncated model once; retry the
-    // same provider a single time instead of giving up on the first failure.
-    return call(first, system, data, fetcher, timeoutMs, image);
+    throw error;
   }
 }
 

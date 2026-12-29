@@ -24,7 +24,7 @@ export const HELP_FAQ = [
     id: "pickup-code",
     keywords: ["pickup", "code", "volunteer", "handover", "পিকআপ", "কোড"],
     question: "How does the pickup code work?",
-    answer: "After a volunteer is assigned, the donor sees a six-digit pickup code. Share it with the volunteer in person; the volunteer enters it to confirm handover.",
+    answer: "After a volunteer is assigned, the donor sees a four-digit pickup code. Share it with the volunteer in person; the volunteer enters it to confirm handover.",
     answerBn: "স্বেচ্ছাসেবক নিয়োগের পর ডোনার ছয় অঙ্কের পিকআপ কোড দেখতে পাবেন। সরাসরি স্বেচ্ছাসেবককে কোডটি দিন; হস্তান্তর নিশ্চিত করতে স্বেচ্ছাসেবক কোডটি লিখবেন।",
   },
 ] as const;

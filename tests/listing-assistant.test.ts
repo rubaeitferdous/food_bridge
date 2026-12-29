@@ -30,6 +30,18 @@ describe("Donor Listing Assistant rules", () => {
     assert.ok(cleaned.includes("[redacted phone]"));
   });
 
+  it("redacts named contacts, precise coordinates, and labeled addresses", () => {
+    const cleaned = redactFoodNotes(
+      "My name is Ruba Example. Pickup location: 12 Example Road. Coordinates 23.781234, 90.412345.",
+    );
+    assert.equal(cleaned.includes("Ruba Example"), false);
+    assert.equal(cleaned.includes("12 Example Road"), false);
+    assert.equal(cleaned.includes("23.781234"), false);
+    assert.ok(cleaned.includes("[redacted name]"));
+    assert.ok(cleaned.includes("[redacted address]"));
+    assert.ok(cleaned.includes("[redacted coordinates]"));
+  });
+
   it("builds opaque evidence keys strictly from food details with no PII", () => {
     const facts = buildListingEvidence({
       title: "Vegetable curry",

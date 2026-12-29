@@ -12,7 +12,8 @@ export async function getCurrentUser() {
 
 export async function requireRole(roles: readonly UserRole[]) {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  if (!user) redirect("/api/auth/clear-session?next=%2Flogin");
+  if (!user.role) redirect("/onboarding");
   if (!roles.includes(user.role as UserRole)) redirect("/dashboard");
   return user;
 }

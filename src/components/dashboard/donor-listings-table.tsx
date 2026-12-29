@@ -22,6 +22,7 @@ const BADGE_COLORS: Record<EffectiveListingStatus, { bg: string; fg: string; lab
   claimed: { bg: "#fff1e6", fg: "#9a3412", label: "Claimed" },
   picked_up: { bg: "#e0f2fe", fg: "#0369a1", label: "Picked up" },
   delivered: { bg: "#dcfce7", fg: "#166534", label: "Delivered" },
+  cancelled: { bg: "#f1f5f2", fg: "#475569", label: "Cancelled" },
   expired: { bg: "#fee2e2", fg: "#991b1b", label: "Expired" },
 };
 
@@ -36,11 +37,37 @@ export function DonorListingsTable({
   const [filter, setFilter] = useState<"all" | EffectiveListingStatus>("all");
   const [notification, setNotification] = useState("");
   const [pollError, setPollError] = useState("");
+  const [cancelBusyId, setCancelBusyId] = useState<string | null>(null);
   const previousStatuses = useRef(new Map(initialListings.map((item) => [item.id, item.status])));
+
+  async function cancelListing(listingId: string) {
+    if (!window.confirm("Cancel this draft or available listing?")) return;
+    setCancelBusyId(listingId);
+    setPollError("");
+    try {
+      const response = await fetch(`/api/listings/${listingId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ intent: "cancel" }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? "Could not cancel this listing.");
+      setListings((current) => current.map((item) => item.id === listingId ? payload.listing : item));
+      setNotification(`"${payload.listing.title || "Listing"}" was cancelled.`);
+    } catch (reason) {
+      setPollError(reason instanceof Error ? reason.message : "Could not cancel this listing.");
+    } finally {
+      setCancelBusyId(null);
+    }
+  }
 
   useEffect(() => {
     let active = true;
+    let refreshing = false;
+    let timer: number | undefined;
     async function refreshListings() {
+      if (!active || document.hidden || refreshing) return;
+      refreshing = true;
       try {
         const response = await fetch("/api/listings", { cache: "no-store" });
         const payload = await response.json();
@@ -62,13 +89,40 @@ export function DonorListingsTable({
         if (active) {
           setPollError(error instanceof Error ? error.message : "Could not refresh your listings.");
         }
+      } finally {
+        refreshing = false;
       }
     }
 
-    const timer = window.setInterval(() => void refreshListings(), 5000);
+    function stopPolling() {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    }
+
+    function startPolling() {
+      if (timer === undefined && !document.hidden) {
+        timer = window.setInterval(() => void refreshListings(), 10_000);
+      }
+    }
+
+    function onVisibilityChange() {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        void refreshListings();
+        startPolling();
+      }
+    }
+
+    startPolling();
+    void refreshListings();
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      stopPolling();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, []);
 
@@ -196,8 +250,8 @@ export function DonorListingsTable({
                       </td>
                       <td style={tdStyle}>{item.servings}</td>
                       <td style={tdStyle}>
-                        <div>{formatDhakaDateTime(item.expiresAt)}</div>
-                        {item.effectiveStatus === "available" && (
+                        <div>{item.expiresAt ? formatDhakaDateTime(item.expiresAt) : "Not set"}</div>
+                        {item.effectiveStatus === "available" && item.expiresAt && (
                           <div style={{ marginTop: 4, fontSize: 12 }}>
                             <ExpiryCountdown expiresAt={item.expiresAt} referenceNowMs={referenceNowMs} />
                           </div>
@@ -236,12 +290,22 @@ export function DonorListingsTable({
                       </td>
                       <td style={tdStyle}>
                         {editable ? (
-                          <Link
-                            href={`/dashboard/donor/listings/${item.id}/edit`}
-                            style={{ color: "var(--green)", fontWeight: 600, fontSize: 13 }}
-                          >
-                            Edit
-                          </Link>
+                          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                            <Link
+                              href={`/dashboard/donor/listings/${item.id}/edit`}
+                              style={{ color: "var(--green)", fontWeight: 600, fontSize: 13 }}
+                            >
+                              Edit
+                            </Link>
+                            <button
+                              type="button"
+                              disabled={cancelBusyId === item.id}
+                              onClick={() => void cancelListing(item.id)}
+                              style={{ border: 0, background: "transparent", color: "#991b1b", font: "inherit", fontSize: 13, cursor: "pointer" }}
+                            >
+                              {cancelBusyId === item.id ? "Cancelling…" : "Cancel"}
+                            </button>
+                          </div>
                         ) : (
                           <span style={{ color: "var(--muted)", fontSize: 13 }}>Locked</span>
                         )}

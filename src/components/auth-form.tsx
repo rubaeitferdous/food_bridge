@@ -8,6 +8,7 @@ import { authClient } from "@/lib/auth-client";
 type Props = {
   mode: "login" | "register";
   initialRole?: string;
+  nextPath?: string;
   googleSignInEnabled: boolean;
 };
 type PublicRole = "donor" | "charity" | "volunteer";
@@ -18,7 +19,7 @@ function toPublicRole(value: string | undefined): PublicRole {
   return value && PUBLIC_ROLES.includes(value as PublicRole) ? (value as PublicRole) : "donor";
 }
 
-export function AuthForm({ mode, initialRole, googleSignInEnabled }: Props) {
+export function AuthForm({ mode, initialRole, nextPath, googleSignInEnabled }: Props) {
   const router = useRouter();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -33,30 +34,66 @@ export function AuthForm({ mode, initialRole, googleSignInEnabled }: Props) {
     const email = String(values.get("email"));
     const password = String(values.get("password"));
     let succeeded = false;
+    let accountCreated = false;
     try {
-      const result = registering
-        ? await authClient.signUp.email({
+      if (registering) {
+        const result = await authClient.signUp.email({
             name: String(values.get("name")),
             email,
             password,
             role,
-          })
-        : await authClient.signIn.email({ email, password });
+            phone: String(values.get("phone")),
+            area: String(values.get("area")),
+          });
+        if (result.error) {
+          setError(result.error.message ?? "We could not complete that request.");
+          return;
+        }
+        accountCreated = true;
 
-      if (result.error) {
-        setError(result.error.message ?? "We could not complete that request.");
-        return;
-      }
-
-      succeeded = true;
-      if (registering) {
+        const organization = role === "charity"
+          ? {
+              name: String(values.get("organizationName")),
+              capacity: Number(values.get("capacity")),
+              lat: Number(values.get("lat")),
+              lng: Number(values.get("lng")),
+              pickupLeadMinutes: 30,
+            }
+          : undefined;
+        const onboardingResponse = await fetch("/api/onboarding", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            role,
+            name: String(values.get("name")),
+            phone: String(values.get("phone")),
+            area: String(values.get("area")),
+            organization,
+          }),
+        });
+        if (!onboardingResponse.ok) {
+          router.push("/onboarding");
+          router.refresh();
+          return;
+        }
         router.push(`/dashboard/${role}`);
       } else {
-        router.push("/dashboard");
+        const result = await authClient.signIn.email({ email, password });
+        if (result.error) {
+          setError(result.error.message ?? "We could not complete that request.");
+          return;
+        }
+        router.push(nextPath ?? "/dashboard");
       }
+      succeeded = true;
       router.refresh();
     } catch {
-      setError("Network error. Please check your connection and try again.");
+      if (accountCreated) {
+        router.push("/onboarding");
+        router.refresh();
+      } else {
+        setError("Network error. Please check your connection and try again.");
+      }
     } finally {
       if (!succeeded) setBusy(false);
     }
@@ -72,8 +109,7 @@ export function AuthForm({ mode, initialRole, googleSignInEnabled }: Props) {
         provider: "google",
         callbackURL: "/dashboard",
         ...(registering && {
-          newUserCallbackURL: `/dashboard/${role}`,
-          additionalData: { role },
+          newUserCallbackURL: "/dashboard",
         }),
       });
 
@@ -132,18 +168,44 @@ export function AuthForm({ mode, initialRole, googleSignInEnabled }: Props) {
         <label style={fieldStyle}>Email<input name="email" required type="email" autoComplete="email" style={inputStyle} /></label>
         <label style={fieldStyle}>Password<input name="password" required type="password" minLength={8} autoComplete={registering ? "new-password" : "current-password"} style={inputStyle} /></label>
         {registering && (
-          <label style={fieldStyle}>I’m joining as
-            <select
-              name="role"
-              value={role}
-              onChange={(event) => setRole(toPublicRole(event.target.value))}
-              style={inputStyle}
-            >
-              <option value="donor">Food donor</option>
-              <option value="charity">Charity</option>
-              <option value="volunteer">Volunteer</option>
-            </select>
-          </label>
+          <>
+            <label style={fieldStyle}>Phone
+              <input name="phone" required maxLength={32} type="tel" autoComplete="tel" style={inputStyle} />
+            </label>
+            <label style={fieldStyle}>Area
+              <input name="area" required maxLength={120} autoComplete="address-level2" style={inputStyle} />
+            </label>
+            <label style={fieldStyle}>I’m joining as
+              <select
+                name="role"
+                value={role}
+                onChange={(event) => setRole(toPublicRole(event.target.value))}
+                style={inputStyle}
+              >
+                <option value="donor">Food donor</option>
+                <option value="charity">Charity</option>
+                <option value="volunteer">Volunteer</option>
+              </select>
+            </label>
+            {role === "charity" && (
+              <>
+                <label style={fieldStyle}>Organization name
+                  <input name="organizationName" required maxLength={160} style={inputStyle} />
+                </label>
+                <label style={fieldStyle}>Serving capacity
+                  <input name="capacity" required type="number" min={1} max={10000} defaultValue={50} style={inputStyle} />
+                </label>
+                <div style={{ display: "grid", gap: 12, gridTemplateColumns: "1fr 1fr" }}>
+                  <label style={fieldStyle}>Latitude
+                    <input name="lat" required type="number" min={-90} max={90} step="any" defaultValue={23.76} style={inputStyle} />
+                  </label>
+                  <label style={fieldStyle}>Longitude
+                    <input name="lng" required type="number" min={-180} max={180} step="any" defaultValue={90.39} style={inputStyle} />
+                  </label>
+                </div>
+              </>
+            )}
+          </>
         )}
         {error && <p role="alert" style={{ color: "#b42318", margin: 0 }}>{error}</p>}
         <button type="submit" disabled={busy} className="join-button" style={{ border: 0, cursor: "pointer", minHeight: 46 }}>

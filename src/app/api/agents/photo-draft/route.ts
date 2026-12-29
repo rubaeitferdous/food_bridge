@@ -1,4 +1,5 @@
 import { z } from "zod";
+import sharp from "sharp";
 import { completeWithImage } from "@/lib/ai/gateway";
 import { consumeAiQuota } from "@/lib/ai/quota";
 import { requireApiRole } from "@/lib/permissions";
@@ -26,8 +27,8 @@ export async function POST(request: Request) {
   if ("response" in access) return access.response;
 
   const contentLength = Number(request.headers.get("content-length") ?? 0);
-  if (contentLength > 2_700_000) {
-    return Response.json({ error: "Photo must be 2.5 MB or smaller." }, { status: 413 });
+  if (contentLength > 2_100_000) {
+    return Response.json({ error: "Photo must be 2 MB or smaller." }, { status: 413 });
   }
 
   let form: FormData;
@@ -41,8 +42,8 @@ export async function POST(request: Request) {
   if (!(photo instanceof File) || photo.size === 0) {
     return Response.json({ error: "Choose a food photo to get suggestions." }, { status: 400 });
   }
-  if (photo.size > 2_500_000) {
-    return Response.json({ error: "Photo must be 2.5 MB or smaller." }, { status: 413 });
+  if (photo.size > 2_000_000) {
+    return Response.json({ error: "Photo must be 2 MB or smaller." }, { status: 413 });
   }
   if (!imageTypes.has(photo.type)) {
     return Response.json({ error: "Use a JPEG, PNG, or WebP food photo." }, { status: 415 });
@@ -50,22 +51,35 @@ export async function POST(request: Request) {
 
   const fallback = {
     mode: "fallback" as const,
+    generatedAt: new Date().toISOString(),
     suggestion: null,
-    notice: "Photo suggestions need an enabled AI provider. You can still enter the title and category yourself.",
+    notice: "Photo suggestions need an enabled AI provider. Avoid photos containing people or documents. You can still enter the title and category yourself.",
   };
   if (process.env.AI_AGENTS_ENABLED !== "true") return Response.json(fallback);
+
+  let optimizedPhoto: Buffer;
+  try {
+    optimizedPhoto = await sharp(Buffer.from(await photo.arrayBuffer()), {
+      limitInputPixels: 40_000_000,
+    })
+      .rotate()
+      .jpeg({ quality: 85 })
+      .toBuffer();
+  } catch {
+    return Response.json({ error: "This photo could not be processed. Choose another image." }, { status: 415 });
+  }
 
   const quota = await consumeAiQuota(access.user.id);
   if (!quota.allowed) {
     return Response.json({ ...fallback, notice: quota.message });
   }
 
-  const base64 = Buffer.from(await photo.arrayBuffer()).toString("base64");
+  const base64 = optimizedPhoto.toString("base64");
   try {
     const reply = await completeWithImage(
       `Look at the supplied food photo and suggest only a short, neutral food title and one category from this exact list: ${LISTING_CATEGORIES.join(", ")}. Use only visible information. Do not infer ingredients, allergens, freshness, safety, storage, serving count, or expiry. If unsure, use category "Other". Return JSON only: {"title":"...","category":"..."}.`,
       "Suggest a title and category for this food photo.",
-      { mimeType: photo.type as "image/jpeg" | "image/png" | "image/webp", base64 },
+      { mimeType: "image/jpeg", base64 },
     );
     const suggestion = parseSuggestion(reply.text);
     if (!suggestion) {
@@ -77,6 +91,7 @@ export async function POST(request: Request) {
 
     return Response.json({
       mode: "live",
+      generatedAt: new Date().toISOString(),
       provider: reply.provider,
       model: reply.model,
       suggestion,

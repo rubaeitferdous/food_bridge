@@ -31,10 +31,19 @@ export const auth = betterAuth({
     additionalFields: {
       role: {
         type: "string",
-        required: true,
-        defaultValue: "donor",
+        required: false,
         input: true,
         validator: { input: publicRole },
+      },
+      phone: {
+        type: "string",
+        required: false,
+        input: true,
+      },
+      area: {
+        type: "string",
+        required: false,
+        input: true,
       },
     },
   },
@@ -42,6 +51,7 @@ export const auth = betterAuth({
     user: {
       create: {
         before: async (user) => {
+          if (user.role == null) return { data: { ...user, role: null } };
           if (!publicRole.safeParse(user.role).success) return false;
           return { data: { ...user, role: user.role } };
         },

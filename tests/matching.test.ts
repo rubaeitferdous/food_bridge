@@ -122,11 +122,14 @@ describe("matchCharitiesForListing", () => {
 });
 
 describe("canTransitionDeliveryStatus", () => {
-  it("allows only assigned -> picked_up -> delivered", () => {
+  it("allows only valid progress and failure transitions", () => {
     assert.equal(canTransitionDeliveryStatus("assigned", "picked_up"), true);
     assert.equal(canTransitionDeliveryStatus("picked_up", "delivered"), true);
+    assert.equal(canTransitionDeliveryStatus("assigned", "failed"), true);
+    assert.equal(canTransitionDeliveryStatus("picked_up", "failed"), true);
     assert.equal(canTransitionDeliveryStatus("assigned", "delivered"), false);
     assert.equal(canTransitionDeliveryStatus("delivered", "picked_up"), false);
+    assert.equal(canTransitionDeliveryStatus("failed", "picked_up"), false);
     assert.equal(canTransitionDeliveryStatus("picked_up", "picked_up"), false);
   });
 });

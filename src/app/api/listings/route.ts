@@ -28,6 +28,9 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+  if (validation.data.status === "cancelled") {
+    return Response.json({ error: "Only an existing draft or available listing can be cancelled." }, { status: 400 });
+  }
 
   const listing = await createDonorListing(access.user.id, validation.data);
   return Response.json({ listing }, { status: 201 });

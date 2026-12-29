@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { NotificationCenter } from "@/components/ui/notification-center";
 
 export function NavAuthLinks() {
   const router = useRouter();
@@ -41,6 +42,7 @@ export function NavAuthLinks() {
 
     return (
       <>
+        <NotificationCenter />
         <Link href={dashboardHref}>Dashboard</Link>
         <button
           type="button"
