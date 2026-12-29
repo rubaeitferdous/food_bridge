@@ -95,6 +95,54 @@ describe("AI gateway", () => {
     );
     assert.equal(rateLimitCalls, 1);
   });
+
+  it("retries the primary provider once when a free-router response has no usable output", async () => {
+    let calls = 0;
+    const flakyFetch: typeof fetch = (async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: null }, finish_reason: "length" }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ model: "test-model", choices: [{ message: { content: "recovered" } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const result = await complete(
+      "system",
+      "data",
+      { AI_AGENTS_ENABLED: "true", AI_PROVIDER: "openrouter", OPENROUTER_API_KEY: "test-key" },
+      flakyFetch,
+    );
+    assert.equal(result.text, "recovered");
+    assert.equal(calls, 2);
+  });
+
+  it("never retries the primary provider on 401 or 402", async () => {
+    for (const status of [401, 402]) {
+      let calls = 0;
+      const deniedFetch: typeof fetch = (async () => {
+        calls += 1;
+        return new Response("denied", { status });
+      }) as unknown as typeof fetch;
+
+      await assert.rejects(
+        () =>
+          complete(
+            "system",
+            "data",
+            { AI_AGENTS_ENABLED: "true", AI_PROVIDER: "openrouter", OPENROUTER_API_KEY: "k1" },
+            deniedFetch,
+          ),
+        ProviderError,
+      );
+      assert.equal(calls, 1);
+    }
+  });
 });
 
 describe("AI agent runner & validation", () => {
@@ -166,6 +214,44 @@ describe("AI agent runner & validation", () => {
     assert.equal(result.mode, "live");
     assert.equal(result.provider, "openrouter");
     assert.equal(result.output.summary, "Eligible match found");
+  });
+
+  it("retries once when model output fails validation, then succeeds", async () => {
+    let calls = 0;
+    const result = await runAgent({
+      task: "Explain matches",
+      read: async () => facts,
+      complete: async () => {
+        calls += 1;
+        return calls === 1
+          ? { text: "not json", provider: "openrouter", model: "test-model" }
+          : {
+              text: JSON.stringify({
+                summary: "Recovered",
+                suggestions: [{ text: "Capacity fits", evidenceIds: ["E2"] }],
+              }),
+              provider: "openrouter",
+              model: "test-model",
+            };
+      },
+    });
+    assert.equal(result.mode, "live");
+    assert.equal(result.output.summary, "Recovered");
+    assert.equal(calls, 2);
+  });
+
+  it("does not retry inside runAgent when the gateway call already failed", async () => {
+    let calls = 0;
+    const result = await runAgent({
+      task: "Explain matches",
+      read: async () => facts,
+      complete: async () => {
+        calls += 1;
+        throw new ProviderError("Provider request failed: 429");
+      },
+    });
+    assert.equal(result.mode, "fallback");
+    assert.equal(calls, 1);
   });
 });
 

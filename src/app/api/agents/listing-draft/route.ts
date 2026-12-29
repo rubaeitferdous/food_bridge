@@ -16,6 +16,7 @@ const requestSchema = z.object({
   expiresAt: z.string().max(64).optional(),
   pickupDeadline: z.string().max(64).optional(),
   description: z.string().max(1200).optional(),
+  language: z.enum(["en", "bn"]).default("en"),
 });
 
 function parseServings(value: unknown): number | null {
@@ -50,6 +51,7 @@ export async function POST(request: Request) {
     expiresAt: parsed.data.expiresAt,
     pickupDeadline: parsed.data.pickupDeadline,
     description: parsed.data.description,
+    language: parsed.data.language,
   };
 
   const missingFields = findMissingListingFields(input);
@@ -92,7 +94,7 @@ export async function POST(request: Request) {
   }
 
   const run = await runAgent({
-    task: "Write a clear, concise food listing title in `summary` and 1–2 readable description sentences in `suggestions` using ONLY the supplied food facts. Never invent or guess expiry times, ingredients, allergens, or storage conditions. Never include names, phone numbers, emails, or addresses.",
+    task: `Write a clear, concise food listing title in \`summary\` and 1–2 readable description sentences in \`suggestions\` using ONLY the supplied food facts. Write the entire draft in ${input.language === "bn" ? "Bangla" : "English"}. Never invent or guess expiry times, ingredients, allergens, or storage conditions. Never include names, phone numbers, emails, or addresses.`,
     read: async () => evidence,
     complete: (system, data) => complete(system, data),
   });

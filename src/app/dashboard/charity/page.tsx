@@ -4,6 +4,7 @@ import {
   getUserOrganization,
   listAvailableListingsForCharity,
   listCharityClaims,
+  listRecentClaims,
 } from "@/lib/services/claims";
 
 export const instant = false;
@@ -12,9 +13,10 @@ export default async function CharityDashboard() {
   const user = await requireRole(["charity"]);
   const organization = await getUserOrganization(user.id);
   const now = new Date();
-  const [listings, claims] = await Promise.all([
+  const [listings, claims, recentClaims] = await Promise.all([
     listAvailableListingsForCharity(organization, now),
     organization ? listCharityClaims(organization.id) : Promise.resolve([]),
+    listRecentClaims(now),
   ]);
 
   return (
@@ -30,6 +32,7 @@ export default async function CharityDashboard() {
         initialOrg={organization}
         initialListings={listings}
         initialClaims={claims}
+        initialRecentClaims={recentClaims}
         referenceNowMs={now.getTime()}
       />
     </main>

@@ -2,7 +2,10 @@ import "server-only";
 
 import { Types } from "mongoose";
 import { connectToDatabase } from "@/lib/db";
+import { resolveDeliveredServings } from "@/lib/delivery-rules";
 import { canTransitionDeliveryStatus } from "@/lib/matching";
+import { generatePickupCode, isPickupCodeValid } from "@/lib/pickup-code";
+import { ensureAssignedPickupCodes } from "@/lib/services/pickup-codes";
 import { DeliveryModel, type DeliveryStatus } from "@/models/delivery";
 import { ListingModel, type ListingStatus } from "@/models/listing";
 import { OrganizationModel } from "@/models/organization";
@@ -21,6 +24,14 @@ export type DeliverySummaryDto = {
   status: DeliveryStatus;
   deliveredServings: number;
   updatedAt: string;
+  claimedAt: string;
+  assignedAt: string;
+  pickedUpAt: string | null;
+  deliveredAt: string | null;
+  pickupLat: number | null;
+  pickupLng: number | null;
+  charityLat: number | null;
+  charityLng: number | null;
 };
 
 export type UnassignedClaimDto = {
@@ -62,6 +73,10 @@ type LeanDelivery = {
   volunteerId: Types.ObjectId;
   status: DeliveryStatus;
   deliveredServings: number;
+  pickupCode?: string;
+  pickedUpAt?: Date | null;
+  deliveredAt?: Date | null;
+  createdAt?: Date;
   updatedAt?: Date;
 };
 
@@ -70,6 +85,7 @@ async function hydrateDeliveries(docs: LeanDelivery[]): Promise<DeliverySummaryD
   const listingIds = [...new Set(docs.map((d) => d.listingId.toString()))].map(
     (id) => new Types.ObjectId(id),
   );
+  await ensureAssignedPickupCodes(listingIds);
   const charityIds = [...new Set(docs.map((d) => d.charityId.toString()))].map(
     (id) => new Types.ObjectId(id),
   );
@@ -79,22 +95,23 @@ async function hydrateDeliveries(docs: LeanDelivery[]): Promise<DeliverySummaryD
 
   const [listings, charities, volunteers] = await Promise.all([
     ListingModel.find({ _id: { $in: listingIds } })
-      .select("title servings pickupDeadline")
-      .lean<Array<{ _id: Types.ObjectId; title: string; servings: number; pickupDeadline: Date }>>(),
+      .select("title servings pickupDeadline lat lng claimedAt")
+      .lean<Array<{ _id: Types.ObjectId; title: string; servings: number; pickupDeadline: Date; lat: number; lng: number; claimedAt?: Date | null }>>(),
     OrganizationModel.find({ _id: { $in: charityIds } })
-      .select("name")
-      .lean<Array<{ _id: Types.ObjectId; name: string }>>(),
+      .select("name lat lng")
+      .lean<Array<{ _id: Types.ObjectId; name: string; lat: number; lng: number }>>(),
     UserModel.find({ _id: { $in: volunteerIds } })
       .select("name")
       .lean<Array<{ _id: Types.ObjectId; name: string }>>(),
   ]);
 
   const listingMap = new Map(listings.map((l) => [l._id.toString(), l]));
-  const charityMap = new Map(charities.map((c) => [c._id.toString(), c.name]));
+  const charityMap = new Map(charities.map((c) => [c._id.toString(), c]));
   const volunteerMap = new Map(volunteers.map((v) => [v._id.toString(), v.name]));
 
   return docs.map((doc) => {
     const listing = listingMap.get(doc.listingId.toString());
+    const charity = charityMap.get(doc.charityId.toString());
     return {
       id: doc._id.toString(),
       listingId: doc.listingId.toString(),
@@ -102,12 +119,20 @@ async function hydrateDeliveries(docs: LeanDelivery[]): Promise<DeliverySummaryD
       listingServings: listing?.servings ?? 0,
       pickupDeadline: listing?.pickupDeadline ? listing.pickupDeadline.toISOString() : null,
       charityId: doc.charityId.toString(),
-      charityName: charityMap.get(doc.charityId.toString()) ?? "Verified charity",
+      charityName: charity?.name ?? "Verified charity",
       volunteerId: doc.volunteerId.toString(),
       volunteerName: volunteerMap.get(doc.volunteerId.toString()) ?? "Volunteer",
       status: doc.status,
       deliveredServings: doc.deliveredServings,
       updatedAt: (doc.updatedAt ?? new Date()).toISOString(),
+      claimedAt: listing?.claimedAt?.toISOString() ?? (doc.createdAt ?? doc.updatedAt ?? new Date()).toISOString(),
+      assignedAt: (doc.createdAt ?? doc.updatedAt ?? new Date()).toISOString(),
+      pickedUpAt: doc.pickedUpAt?.toISOString() ?? null,
+      deliveredAt: doc.deliveredAt?.toISOString() ?? null,
+      pickupLat: listing?.lat ?? null,
+      pickupLng: listing?.lng ?? null,
+      charityLat: charity?.lat ?? null,
+      charityLng: charity?.lng ?? null,
     };
   });
 }
@@ -241,13 +266,23 @@ export async function assignVolunteerToListing(
     return { ok: false, status: 409, error: "A volunteer is already assigned to this listing." };
   }
 
-  const created = await DeliveryModel.create({
-    listingId: new Types.ObjectId(listingId),
-    charityId: listing.claimedBy,
-    volunteerId: new Types.ObjectId(volunteerId),
-    status: "assigned",
-    deliveredServings: 0,
-  });
+  let created;
+  try {
+    created = await DeliveryModel.create({
+      listingId: new Types.ObjectId(listingId),
+      charityId: listing.claimedBy,
+      volunteerId: new Types.ObjectId(volunteerId),
+      status: "assigned",
+      deliveredServings: 0,
+      pickupCode: generatePickupCode(),
+    });
+  } catch (error) {
+    // The unique index on `listingId` closes the check-then-create race above.
+    if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
+      return { ok: false, status: 409, error: "A volunteer is already assigned to this listing." };
+    }
+    throw error;
+  }
 
   const [hydrated] = await hydrateDeliveries([created.toObject() as LeanDelivery]);
   return { ok: true, delivery: hydrated };
@@ -258,6 +293,7 @@ export async function updateDeliveryStatus(
   volunteerId: string,
   nextStatus: "picked_up" | "delivered",
   deliveredServings?: number,
+  pickupCode?: string,
 ): Promise<
   | { ok: true; delivery: DeliverySummaryDto }
   | { ok: false; status: 400 | 404 | 409; error: string }
@@ -270,7 +306,9 @@ export async function updateDeliveryStatus(
   const delivery = await DeliveryModel.findOne({
     _id: new Types.ObjectId(deliveryId),
     volunteerId: new Types.ObjectId(volunteerId),
-  }).lean<LeanDelivery | null>();
+  })
+    .select("+pickupCode")
+    .lean<LeanDelivery | null>();
 
   if (!delivery) {
     return { ok: false, status: 404, error: "Delivery not found." };
@@ -284,17 +322,20 @@ export async function updateDeliveryStatus(
     };
   }
 
+  if (nextStatus === "picked_up" && !isPickupCodeValid(delivery.pickupCode, pickupCode ?? "")) {
+    return { ok: false, status: 400, error: "Enter the six-digit pickup code from the donor." };
+  }
+
   let finalServings = delivery.deliveredServings;
   if (nextStatus === "delivered") {
     const listing = await ListingModel.findById(delivery.listingId)
       .select("servings")
       .lean<{ servings: number } | null>();
-    const fallbackServings = listing?.servings ?? 0;
-    const candidate = deliveredServings ?? fallbackServings;
-    if (!Number.isFinite(candidate) || !Number.isInteger(candidate) || candidate < 0) {
-      return { ok: false, status: 400, error: "Delivered servings must be a non-negative integer." };
+    const resolved = resolveDeliveredServings(listing?.servings ?? 0, deliveredServings);
+    if (!resolved.ok) {
+      return { ok: false, status: 400, error: resolved.error };
     }
-    finalServings = candidate;
+    finalServings = resolved.servings;
   }
 
   const updated = await DeliveryModel.findOneAndUpdate(
@@ -306,8 +347,11 @@ export async function updateDeliveryStatus(
     {
       $set: {
         status: nextStatus,
+        ...(nextStatus === "picked_up" ? { pickedUpAt: new Date() } : {}),
+        ...(nextStatus === "delivered" ? { deliveredAt: new Date() } : {}),
         ...(nextStatus === "delivered" ? { deliveredServings: finalServings } : {}),
       },
+      ...(nextStatus === "picked_up" ? { $unset: { pickupCode: 1 } } : {}),
     },
     { returnDocument: "after" },
   ).lean<LeanDelivery | null>();

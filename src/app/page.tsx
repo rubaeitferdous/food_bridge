@@ -1,24 +1,28 @@
 import Image from "next/image";
 import Link from "next/link";
+import { ExpiryCountdown } from "@/components/ui/expiry-countdown";
 
 const listings = [
   {
     image: "/images/cooked-rice-lentils.png",
     alt: "A bowl of rice and a bowl of lentils",
     title: "Cooked rice and lentils",
-    detail: "20 servings · until 5:00 PM",
+    detail: "20 servings",
+    expiresInHours: 3,
   },
   {
     image: "/images/vegetable-curry.png",
     alt: "A pot of vegetable curry",
     title: "Vegetable curry",
-    detail: "30 servings · until 8:00 PM",
+    detail: "30 servings",
+    expiresInHours: 5,
   },
   {
     image: "/images/bread-and-buns.png",
     alt: "Fresh bread and buns",
     title: "Bread and buns",
-    detail: "35 servings · until 9:00 AM",
+    detail: "35 servings",
+    expiresInHours: 8,
   },
 ];
 
@@ -74,10 +78,23 @@ export default function Home() {
                   <Image src={listing.image} alt={listing.alt} fill sizes="(max-width: 700px) 100vw, (max-width: 1050px) 50vw, 33vw" />
                 </div>
                 <h3>{listing.title}</h3>
-                <p>{listing.detail}</p>
+                <p>
+                  {listing.detail} · <ExpiryCountdown durationMs={listing.expiresInHours * 60 * 60 * 1000} />
+                </p>
                 <Link className="details-button" href="/dashboard/charity">View details</Link>
               </article>
             ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="content-section smarter-section">
+        <div className="page-container">
+          <h2 className="section-title">Smarter food sharing</h2>
+          <div className="steps-grid">
+            <article className="step-card"><h3>Act before expiry</h3><p>Live countdowns help charities prioritize food that needs pickup soon.</p></article>
+            <article className="step-card"><h3>Find a fit</h3><p>Search naturally, sort nearby listings, and switch to an approximate map view.</p></article>
+            <article className="step-card"><h3>Confirm every handoff</h3><p>A pickup code and delivery timeline make the chain of care clear.</p></article>
           </div>
         </div>
       </section>

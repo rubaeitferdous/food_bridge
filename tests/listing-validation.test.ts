@@ -149,6 +149,25 @@ describe("validateListingPayload", () => {
       assert.equal("claimedBy" in result.data, false);
     }
   });
+
+  it("rejects categories outside the supported list", () => {
+    const result = validateListingPayload(
+      {
+        title: "Mystery box",
+        category: "Unknown category",
+        servings: 4,
+        expiresAt: "2026-12-28T16:00:00.000Z",
+        pickupDeadline: "2026-12-28T15:00:00.000Z",
+        intent: "publish",
+      },
+      NOW,
+    );
+
+    assert.equal(result.success, false);
+    if (!result.success) {
+      assert.ok(result.fieldErrors.category?.length);
+    }
+  });
 });
 
 describe("Asia/Dhaka date helpers", () => {
@@ -157,5 +176,23 @@ describe("Asia/Dhaka date helpers", () => {
     const localDhaka = toDhakaDateTimeLocal(utcIso);
     assert.equal(localDhaka, "2026-12-28T17:00");
     assert.equal(dhakaDateTimeLocalToIso(localDhaka), utcIso);
+  });
+
+  it("accepts datetime-local values that include seconds", () => {
+    assert.equal(
+      dhakaDateTimeLocalToIso("2026-12-28T17:00:30"),
+      "2026-12-28T11:00:30.000Z",
+    );
+  });
+
+  it("leaves values that already carry an offset or Z untouched", () => {
+    assert.equal(
+      dhakaDateTimeLocalToIso("2026-12-28T11:00:00.000Z"),
+      "2026-12-28T11:00:00.000Z",
+    );
+    assert.equal(
+      dhakaDateTimeLocalToIso("2026-12-28T17:00:30+06:00"),
+      "2026-12-28T11:00:30.000Z",
+    );
   });
 });

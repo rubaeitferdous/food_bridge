@@ -1,13 +1,13 @@
 # FoodBridge
 
-A solo-built surplus food donation platform (EJP-14, Team C) built with **Next.js App Router**, **TypeScript**, **Tailwind CSS**, **MongoDB Atlas + Mongoose**, **Better Auth**, and **Zod**, enhanced with two bounded, optional AI agents.
+A solo-built surplus food donation platform (EJP-14, Team C) built with **Next.js App Router**, **TypeScript**, **Tailwind CSS**, **MongoDB Atlas + Mongoose**, **Better Auth**, and **Zod**, with optional AI-assisted workflows.
 
 **Live demo:** <https://foodbridge-indol.vercel.app>  
 **Figma design:** <https://www.figma.com/design/GoWxWi12FvbOTLvW8A7PCM/food_bridge?node-id=0-1&t=azh3dYZb2ykvebXt-1>
 
 ## Goal
 
-Donors post surplus food with strict expiry and pickup deadlines, verified charities atomically claim eligible food, and volunteers complete pickup and delivery. Two bounded AI agents assist with drafting descriptions and explaining top verified matches—without ever taking autonomous actions or judging food safety.
+Donors post surplus food with strict expiry and pickup deadlines, verified charities atomically claim eligible food, and volunteers complete pickup and delivery. Live status polling, expiry countdowns, nearby maps, claim notifications, pickup codes, and delivery timelines support the handoff. Optional AI assists with listing drafts, photo-based title/category suggestions, impact reports, pickup briefs, and FAQ answers—without taking autonomous actions or judging food safety.
 
 ## Non-Negotiable Rules
 
@@ -16,6 +16,14 @@ Donors post surplus food with strict expiry and pickup deadlines, verified chari
 3. **One listing gets one successful claim**, even under concurrent requests (single atomic MongoDB `findOneAndUpdate`).
 4. **AI never publishes, claims, assigns, or judges food safety.**
 5. **The app works fully with AI turned off** (`AI_AGENTS_ENABLED=false`).
+
+## Interactive Features
+
+- Listings and claim status refresh by polling; food cards display an expiry countdown with urgency colors.
+- Charities can search using plain-language terms, switch between list and Leaflet/OpenStreetMap map views, and receive nearby-food alerts.
+- Available listings expose rounded map coordinates; exact pickup coordinates are shared only after a charity claims the listing.
+- Donors see claim notifications and the pickup code; volunteers confirm pickup with that code and can follow a time-ordered delivery timeline and route map.
+- Donor dashboards analyze recent listing weekdays and suggest a surplus reminder.
 
 ## Architecture & Tech Stack
 
@@ -37,7 +45,7 @@ Donors post surplus food with strict expiry and pickup deadlines, verified chari
 - **Charity:** `/dashboard/charity`, `GET /api/listings/available`, `POST /api/listings/[id]/claim`, `POST /api/organizations`
 - **Volunteer:** `/dashboard/volunteer`, `GET /api/deliveries`, `PATCH /api/deliveries/[id]`
 - **Admin:** `/dashboard/admin`, `GET`/`POST /api/admin/organizations`, `GET`/`POST /api/deliveries`, `GET /api/impact`
-- **Bounded AI Agents:** `POST /api/agents/listing-draft`, `POST /api/agents/charity-match`
+- **AI:** `POST /api/agents/listing-draft`, `/api/agents/photo-draft`, `/api/agents/charity-match`, `/api/agents/impact-summary`, `/api/agents/delivery-brief`, `/api/agents/help`
 
 ## Database Design
 
@@ -46,27 +54,39 @@ Donors post surplus food with strict expiry and pickup deadlines, verified chari
 | `user` | `name`, `email`, `role` (`admin \| donor \| charity \| volunteer`), `organizationId` |
 | `organizations` | `slug`, `name`, `type` (`donor \| charity`), `verified`, `capacity`, `lat`, `lng`, `pickupLeadMinutes` |
 | `listings` | `donorId`, `title`, `description`, `category`, `servings`, `expiresAt`, `pickupDeadline`, `lat`, `lng`, `status`, `claimedBy`, `claimedAt` |
-| `deliveries` | `listingId` (unique), `charityId`, `volunteerId`, `status` (`assigned \| picked_up \| delivered`), `deliveredServings` |
+| `deliveries` | `listingId` (unique), `charityId`, `volunteerId`, `status` (`assigned \| picked_up \| delivered`), donor-only `pickupCode` (cleared at pickup), `deliveredServings` |
 | `aiusages` | `key` (`user:<id>:<date>` or `global:<date>`), `count`, `expiresAt` (TTL index) |
 
 Listing status flow: `draft → available → claimed → picked_up → delivered`. All timestamps are stored in **UTC** and displayed in **Asia/Dhaka (+06:00)**.
 
-## Bounded AI Agents & Fallback
+## AI Features & Fallback
 
-Both agents run through `src/lib/ai/gateway.ts`, `src/lib/ai/agent.ts`, and `src/lib/ai/quota.ts` (all `server-only`), enforcing:
+AI requests run through `src/lib/ai/gateway.ts` and `src/lib/ai/quota.ts` (server-side), enforcing:
 - **DB-backed daily quotas:** default `5` requests/user/day and `30` global/day (`AI_PER_USER_DAILY_LIMIT`, `AI_GLOBAL_DAILY_LIMIT`), refunding the global slot when a user hits their personal limit.
-- **No PII sent to LLMs:** emails/phones are redacted in food notes, and charity names are replaced with opaque labels (`Charity A`, `Charity B`, `Charity C`) before calling the provider and mapped back on the server.
-- **Evidence validation:** AI JSON must reference only valid run-local evidence IDs (`E1`–`E5`). Any invalid output, unknown evidence ID, timeout, quota limit, or disabled flag triggers a labeled **deterministic fallback**.
-- **Retry policy:** retries once on the primary provider after a retryable `5xx`/network error or an unusable `200` payload, or fails over to the backup provider when one is configured—never on `429`/`402`/`401`. An invalid model response (bad JSON or unknown evidence ID) gets one retry before falling back.
+- **PII safeguards:** emails and phone numbers are redacted from listing notes and help questions; charity names in match evidence are replaced with opaque labels before provider calls.
+- **Validated output:** generated listing fields and FAQ selections are schema-checked; evidence-bound agent output can only refer to valid run-local evidence IDs.
+- **Deterministic fallback:** timeout, quota limit, invalid output, or disabled AI never blocks listing workflows; AI never publishes, claims, assigns, or judges food safety.
+- **Photo consent:** a donor photo is sent to the configured AI provider only after the donor explicitly requests suggestions. The configured model must support image input; the donor reviews suggestions before applying them.
+- **Retry policy:** retry once on retryable network/5xx errors or unusable responses, or fail over to a configured backup provider—never on `429`/`402`/`401`.
 
 ### 1. Donor Listing Assistant (`POST /api/agents/listing-draft`)
 - Plain code identifies missing required fields (`food name`, `category`, `servings`, `expiry time`, `pickup deadline`, `food details`).
 - AI only writes a readable title and description from provided food facts—it never fills in expiry, ingredients, allergens, or storage conditions.
 - Donor explicitly clicks **Apply to title & details** and publishes through the normal Stage 4 validation flow.
 
-### 2. Verified Charity Match (`POST /api/agents/charity-match`)
+### 2. Photo-assisted draft (`POST /api/agents/photo-draft`)
+- Accepts JPEG, PNG, or WebP images up to 2.5 MB and suggests only a neutral title and supported category from visible information.
+- It does not infer ingredients, allergens, freshness, safety, serving count, or expiry. The donor reviews any suggestion before applying it.
+
+### 3. Verified Charity Match (`POST /api/agents/charity-match`)
 - Reuses Stage 6's deterministic matcher (`src/lib/matching.ts`), which drops expired/unavailable listings and unverified, too-small, or too-late charities, then ranks by Haversine distance.
 - AI only explains the top 3 matches using anonymized labels; claiming still goes solely through Stage 5's atomic `POST /api/listings/[id]/claim` route.
+
+### 4. Impact, delivery brief, and help
+- Weekly impact summaries report database-calculated totals; AI may turn those facts into a short summary.
+- Volunteer delivery briefs order today's pickups by time and use the same validated delivery data.
+- The help assistant can only select from the curated FoodBridge FAQ; it cannot provide free-form or outside-knowledge answers.
+- Bangla and English listing drafts are supported. Plain-language charity searches are parsed into ordinary filters and do not require an AI call.
 
 ## Setup
 
@@ -98,7 +118,7 @@ Both agents run through `src/lib/ai/gateway.ts`, `src/lib/ai/agent.ts`, and `src
    npm run dev
    ```
 
-## Verification & Test Results
+## Verification
 
 Run the full suite:
 ```bash
@@ -108,21 +128,7 @@ npm run lint
 npm run build
 ```
 
-If `npm run start` is already running, restart it after `npm run build` so it uses the matching asset manifest.
-
-Latest verified results (all passing, exit `0`):
-- **Unit tests (`npm test`):** **43/43 passing** across 12 suites:
-  - `tests/listing-validation.test.ts` — publish/draft rules, missing/past expiry, zero/negative/decimal servings, pickup deadline `<=` expiry, supported categories only, stripping untrusted fields, `Asia/Dhaka` ↔ UTC conversion (including values with seconds).
-  - `tests/delivery-rules.test.ts` — delivered servings default to the listing amount, partial delivery is allowed, over-reporting, negative and non-integer values are rejected.
-  - `tests/claim-rules.test.ts` — verified charity claim allowed; unlinked org (`403`), non-charity (`403`), unverified charity (`403`), expired listing (`409`), already-claimed (`409`), over-capacity (`409`); Haversine distance.
-  - `tests/matching.test.ts` — drops unverified/donor/too-small/too-late charities, ranks by distance, handles expired/claimed listings, enforces `assigned → picked_up → delivered`.
-  - `tests/ai-foundation.test.ts` — refuses calls when disabled, live response parsing, failover on `500` only (not `429`/`401`/`402`), primary retry on unusable output, one retry on invalid model JSON, fenced JSON validation, unknown evidence ID rejection, fallback mode, quota defaults.
-  - `tests/listing-assistant.test.ts` — missing field detection, email/phone redaction, opaque evidence IDs, fallback draft safety.
-  - `tests/charity-match-agent.test.ts` — top-3 cap, anonymization in evidence, server-side name restoration.
-- **TypeScript (`tsc --noEmit`):** 0 errors.
-- **ESLint (`npm run lint`):** 0 errors.
-- **Production build (`npm run build`):** 23 routes built cleanly.
-- **Secret check:** `.env` is ignored; only `.env.example` is tracked; no API keys or MongoDB URIs exist in Git history or client code.
+The test suite covers claim and delivery rules, pickup codes, approximate map coordinates, natural-language filters, Bangla/English drafts, AI provider behavior, and FAQ/impact helper logic. Restart `npm run start` after a production build so it uses the matching asset manifest.
 
 ## Demo Accounts & Roles
 
@@ -142,4 +148,5 @@ The idempotent seed script (`npm run seed`) creates synthetic `.test` records fo
 
 - `AI_AGENTS_ENABLED` defaults to `false` for safe, predictable demos; turn it on only after confirming your OpenRouter key quota.
 - End-to-end concurrent HTTP load tests against a live MongoDB Atlas instance should be run manually before production rollout (the atomic claim guard itself is enforced via single `findOneAndUpdate`).
-- Photo uploads on listings are not yet wired to object storage; the landing page uses curated local assets in `public/images/`.
+- Food photos are used for an explicitly requested AI suggestion and are not stored as listing attachments; the landing page uses curated local assets in `public/images/`.
+- Maps use public OpenStreetMap tiles and need no API key; a vision-capable AI model is required for photo suggestions.

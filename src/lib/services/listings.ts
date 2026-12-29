@@ -2,7 +2,9 @@ import "server-only";
 
 import { Types } from "mongoose";
 import { connectToDatabase } from "@/lib/db";
+import { ensureAssignedPickupCodes } from "@/lib/services/pickup-codes";
 import type { ValidatedListingInput } from "@/lib/validators/listing";
+import { DeliveryModel } from "@/models/delivery";
 import { ListingModel, type ListingStatus } from "@/models/listing";
 
 export type EffectiveListingStatus = ListingStatus | "expired";
@@ -17,8 +19,10 @@ export type DonorListingDto = {
   pickupDeadline: string;
   lat: number;
   lng: number;
+  pickupCode: string | null;
   status: ListingStatus;
   effectiveStatus: EffectiveListingStatus;
+  deliveredServings: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -39,7 +43,12 @@ type LeanListing = {
   updatedAt?: Date;
 };
 
-function toDonorListingDto(doc: LeanListing, now: Date): DonorListingDto {
+function toDonorListingDto(
+  doc: LeanListing,
+  now: Date,
+  deliveredServings = 0,
+  pickupCode: string | null = null,
+): DonorListingDto {
   const isExpired = doc.status === "available" && doc.expiresAt.getTime() <= now.getTime();
   return {
     id: doc._id.toString(),
@@ -51,11 +60,39 @@ function toDonorListingDto(doc: LeanListing, now: Date): DonorListingDto {
     pickupDeadline: doc.pickupDeadline.toISOString(),
     lat: doc.lat,
     lng: doc.lng,
+    pickupCode: doc.status === "claimed" || doc.status === "picked_up" ? pickupCode : null,
     status: doc.status,
     effectiveStatus: isExpired ? "expired" : doc.status,
+    deliveredServings: doc.status === "delivered" ? deliveredServings : 0,
     createdAt: (doc.createdAt ?? new Date()).toISOString(),
     updatedAt: (doc.updatedAt ?? new Date()).toISOString(),
   };
+}
+
+async function getDeliveredServingsByListing(
+  listingIds: Types.ObjectId[],
+): Promise<Map<string, number>> {
+  if (listingIds.length === 0) return new Map();
+  const deliveries = await DeliveryModel.find({
+    listingId: { $in: listingIds },
+    status: "delivered",
+  })
+    .select("listingId deliveredServings")
+    .lean<Array<{ listingId: Types.ObjectId; deliveredServings: number }>>();
+  return new Map(deliveries.map((delivery) => [delivery.listingId.toString(), delivery.deliveredServings]));
+}
+
+async function getPickupCodesByListing(listingIds: Types.ObjectId[]): Promise<Map<string, string>> {
+  if (listingIds.length === 0) return new Map();
+  await ensureAssignedPickupCodes(listingIds);
+  const deliveries = await DeliveryModel.find({ listingId: { $in: listingIds } })
+    .select("listingId +pickupCode")
+    .lean<Array<{ listingId: Types.ObjectId; pickupCode?: string }>>();
+  return new Map(
+    deliveries
+      .filter((delivery): delivery is typeof delivery & { pickupCode: string } => Boolean(delivery.pickupCode))
+      .map((delivery) => [delivery.listingId.toString(), delivery.pickupCode]),
+  );
 }
 
 export async function listDonorListings(donorId: string): Promise<DonorListingDto[]> {
@@ -65,7 +102,18 @@ export async function listDonorListings(donorId: string): Promise<DonorListingDt
     .sort({ createdAt: -1 })
     .lean<LeanListing[]>();
   const now = new Date();
-  return docs.map((doc) => toDonorListingDto(doc, now));
+  const [delivered, pickupCodes] = await Promise.all([
+    getDeliveredServingsByListing(docs.filter((doc) => doc.status === "delivered").map((doc) => doc._id)),
+    getPickupCodesByListing(docs.map((doc) => doc._id)),
+  ]);
+  return docs.map((doc) =>
+    toDonorListingDto(
+      doc,
+      now,
+      delivered.get(doc._id.toString()) ?? 0,
+      pickupCodes.get(doc._id.toString()) ?? null,
+    ),
+  );
 }
 
 export async function getDonorListingById(
@@ -79,7 +127,16 @@ export async function getDonorListingById(
     donorId: new Types.ObjectId(donorId),
   }).lean<LeanListing | null>();
   if (!doc) return null;
-  return toDonorListingDto(doc, new Date());
+  const [delivered, pickupCodes] = await Promise.all([
+    doc.status === "delivered" ? getDeliveredServingsByListing([doc._id]) : Promise.resolve(new Map<string, number>()),
+    getPickupCodesByListing([doc._id]),
+  ]);
+  return toDonorListingDto(
+    doc,
+    new Date(),
+    delivered.get(doc._id.toString()) ?? 0,
+    pickupCodes.get(doc._id.toString()) ?? null,
+  );
 }
 
 export async function createDonorListing(

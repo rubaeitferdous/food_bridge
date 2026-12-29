@@ -46,6 +46,7 @@ const listingSchema = new Schema<ListingRecord>(
 
 listingSchema.index({ seedKey: 1 }, { unique: true, sparse: true });
 listingSchema.index({ status: 1, expiresAt: 1 });
+listingSchema.index({ status: 1, claimedAt: -1 });
 listingSchema.index({ donorId: 1, createdAt: -1 });
 
 export const ListingModel =

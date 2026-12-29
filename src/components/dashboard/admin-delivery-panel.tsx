@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { ImpactSummaryPanel } from "@/components/agents/impact-summary-panel";
 import { formatDhakaDateTime } from "@/lib/format-date";
 import type { AdminDeliveryOverviewDto } from "@/lib/services/deliveries";
 
@@ -75,6 +76,8 @@ export function AdminDeliveryPanel({
           <KpiCard label="Verified charities" value={impact.verifiedCharities} />
         </div>
       </section>
+
+      <ImpactSummaryPanel />
 
       {notice && (
         <p

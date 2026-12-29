@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ExpiryCountdown } from "@/components/ui/expiry-countdown";
 import { formatDhakaDateTime } from "@/lib/format-date";
 import type { DonorListingDto, EffectiveListingStatus } from "@/lib/services/listings";
 
@@ -10,6 +11,7 @@ const FILTERS: ReadonlyArray<{ key: "all" | EffectiveListingStatus; label: strin
   { key: "available", label: "Available" },
   { key: "draft", label: "Draft" },
   { key: "claimed", label: "Claimed" },
+  { key: "picked_up", label: "Picked up" },
   { key: "delivered", label: "Delivered" },
   { key: "expired", label: "Expired" },
 ];
@@ -23,8 +25,52 @@ const BADGE_COLORS: Record<EffectiveListingStatus, { bg: string; fg: string; lab
   expired: { bg: "#fee2e2", fg: "#991b1b", label: "Expired" },
 };
 
-export function DonorListingsTable({ listings }: { listings: DonorListingDto[] }) {
+export function DonorListingsTable({
+  listings: initialListings,
+  referenceNowMs,
+}: {
+  listings: DonorListingDto[];
+  referenceNowMs: number;
+}) {
+  const [listings, setListings] = useState(initialListings);
   const [filter, setFilter] = useState<"all" | EffectiveListingStatus>("all");
+  const [notification, setNotification] = useState("");
+  const [pollError, setPollError] = useState("");
+  const previousStatuses = useRef(new Map(initialListings.map((item) => [item.id, item.status])));
+
+  useEffect(() => {
+    let active = true;
+    async function refreshListings() {
+      try {
+        const response = await fetch("/api/listings", { cache: "no-store" });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error ?? "Could not refresh your listings.");
+        if (!active) return;
+        const nextListings = payload.listings as DonorListingDto[];
+        const newlyClaimed = nextListings.find(
+          (item) =>
+            previousStatuses.current.get(item.id) === "available" &&
+            (item.status === "claimed" || item.status === "picked_up"),
+        );
+        if (newlyClaimed) {
+          setNotification(`A charity claimed "${newlyClaimed.title}". Share the pickup code with the assigned volunteer.`);
+        }
+        previousStatuses.current = new Map(nextListings.map((item) => [item.id, item.status]));
+        setListings(nextListings);
+        setPollError("");
+      } catch (error) {
+        if (active) {
+          setPollError(error instanceof Error ? error.message : "Could not refresh your listings.");
+        }
+      }
+    }
+
+    const timer = window.setInterval(() => void refreshListings(), 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const stats = useMemo(() => {
     const active = listings.filter((item) => item.effectiveStatus === "available").length;
@@ -33,7 +79,7 @@ export function DonorListingsTable({ listings }: { listings: DonorListingDto[] }
     ).length;
     const deliveredServings = listings
       .filter((item) => item.status === "delivered")
-      .reduce((sum, item) => sum + item.servings, 0);
+      .reduce((sum, item) => sum + item.deliveredServings, 0);
     return { active, claimed, deliveredServings };
   }, [listings]);
 
@@ -44,6 +90,23 @@ export function DonorListingsTable({ listings }: { listings: DonorListingDto[] }
 
   return (
     <div style={{ display: "grid", gap: 24, marginTop: 28 }}>
+      {(notification || pollError) && (
+        <p
+          role={pollError ? "alert" : "status"}
+          aria-live="polite"
+          style={{
+            margin: 0,
+            padding: "12px 16px",
+            borderRadius: 10,
+            background: pollError ? "#fee2e2" : "#e7f4ea",
+            color: pollError ? "#991b1b" : "var(--green)",
+            fontSize: 14,
+            fontWeight: 600,
+          }}
+        >
+          {pollError || notification}
+        </p>
+      )}
       <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
         <StatCard label="Active listings" value={stats.active} />
         <StatCard label="Claimed / in transit" value={stats.claimed} />
@@ -110,13 +173,14 @@ export function DonorListingsTable({ listings }: { listings: DonorListingDto[] }
           </div>
         ) : (
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 640 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 780 }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid var(--border)", textAlign: "left" }}>
                   <th style={thStyle}>Food</th>
                   <th style={thStyle}>Servings</th>
                   <th style={thStyle}>Expires (Dhaka)</th>
                   <th style={thStyle}>Status</th>
+                  <th style={thStyle}>Pickup code</th>
                   <th style={thStyle}>Action</th>
                 </tr>
               </thead>
@@ -131,7 +195,14 @@ export function DonorListingsTable({ listings }: { listings: DonorListingDto[] }
                         <div style={{ fontSize: 12, color: "var(--muted)" }}>{item.category}</div>
                       </td>
                       <td style={tdStyle}>{item.servings}</td>
-                      <td style={tdStyle}>{formatDhakaDateTime(item.expiresAt)}</td>
+                      <td style={tdStyle}>
+                        <div>{formatDhakaDateTime(item.expiresAt)}</div>
+                        {item.effectiveStatus === "available" && (
+                          <div style={{ marginTop: 4, fontSize: 12 }}>
+                            <ExpiryCountdown expiresAt={item.expiresAt} referenceNowMs={referenceNowMs} />
+                          </div>
+                        )}
+                      </td>
                       <td style={tdStyle}>
                         <span
                           style={{
@@ -148,6 +219,20 @@ export function DonorListingsTable({ listings }: { listings: DonorListingDto[] }
                         >
                           {badge.label}
                         </span>
+                      </td>
+                      <td style={tdStyle}>
+                        {item.pickupCode ? (
+                          <span title="Share this code with the assigned volunteer in person">
+                            <strong style={{ letterSpacing: "0.12em" }}>{item.pickupCode}</strong>
+                            <span style={{ display: "block", maxWidth: 150, color: "var(--muted)", fontSize: 11 }}>
+                              Share with volunteer
+                            </span>
+                          </span>
+                        ) : item.status === "claimed" ? (
+                          <span style={{ color: "var(--muted)", fontSize: 12 }}>Awaiting assignment</span>
+                        ) : (
+                          "—"
+                        )}
                       </td>
                       <td style={tdStyle}>
                         {editable ? (

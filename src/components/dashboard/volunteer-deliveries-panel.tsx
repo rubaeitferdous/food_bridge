@@ -2,6 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { DeliveryBriefPanel } from "@/components/agents/delivery-brief-panel";
+import { FoodMap } from "@/components/maps/food-map";
 import { formatDhakaDateTime } from "@/lib/format-date";
 import type { DeliverySummaryDto } from "@/lib/services/deliveries";
 
@@ -16,6 +18,7 @@ export function VolunteerDeliveriesPanel({
   const [deliveries, setDeliveries] = useState(initialDeliveries);
   const [filter, setFilter] = useState<FilterKey>("active");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [pickupCodes, setPickupCodes] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<{ type: "error" | "success"; text: string } | null>(null);
 
   const visible = useMemo(() => {
@@ -24,7 +27,10 @@ export function VolunteerDeliveriesPanel({
     return deliveries.filter((d) => d.status !== "delivered");
   }, [deliveries, filter]);
 
-  async function advance(delivery: DeliverySummaryDto, nextStatus: "picked_up" | "delivered") {
+  async function advance(
+    delivery: DeliverySummaryDto,
+    nextStatus: "picked_up" | "delivered",
+  ) {
     setBusyId(delivery.id);
     setNotice(null);
     try {
@@ -33,6 +39,7 @@ export function VolunteerDeliveriesPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: nextStatus,
+          ...(nextStatus === "picked_up" ? { pickupCode: pickupCodes[delivery.id] ?? "" } : {}),
           ...(nextStatus === "delivered" ? { deliveredServings: delivery.listingServings } : {}),
         }),
       });
@@ -44,6 +51,9 @@ export function VolunteerDeliveriesPanel({
       setDeliveries((current) =>
         current.map((item) => (item.id === delivery.id ? payload.delivery : item)),
       );
+      if (nextStatus === "picked_up") {
+        setPickupCodes((current) => ({ ...current, [delivery.id]: "" }));
+      }
       setNotice({
         type: "success",
         text:
@@ -61,6 +71,7 @@ export function VolunteerDeliveriesPanel({
 
   return (
     <div style={{ display: "grid", gap: 20, marginTop: 24 }}>
+      <DeliveryBriefPanel />
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         {(
           [
@@ -136,32 +147,58 @@ export function VolunteerDeliveriesPanel({
                   : ""}
               </p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
-                <StepPill label="Claimed" done />
-                <StepPill label="Assigned" done />
+                <StepPill label="Claimed" done when={delivery.claimedAt} />
+                <StepPill label="Assigned" done when={delivery.assignedAt} />
                 <StepPill
                   label="Picked up"
                   done={delivery.status === "picked_up" || delivery.status === "delivered"}
+                  when={delivery.pickedUpAt ?? undefined}
                 />
-                <StepPill label="Delivered" done={delivery.status === "delivered"} />
+                <StepPill
+                  label="Delivered"
+                  done={delivery.status === "delivered"}
+                  when={delivery.deliveredAt ?? undefined}
+                />
               </div>
             </div>
 
             <div>
               {delivery.status === "assigned" && (
-                <button
-                  type="button"
-                  disabled={busyId === delivery.id}
-                  onClick={() => void advance(delivery, "picked_up")}
-                  className="button"
-                  style={{
-                    background: "var(--green)",
-                    color: "#fff",
-                    border: 0,
-                    cursor: busyId === delivery.id ? "not-allowed" : "pointer",
-                  }}
-                >
-                  {busyId === delivery.id ? "Updating…" : "Mark picked up"}
-                </button>
+                <div style={{ display: "grid", gap: 8 }}>
+                  <label style={{ display: "grid", gap: 5, fontSize: 12, fontWeight: 600 }}>
+                    Pickup code from donor
+                    <input
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={pickupCodes[delivery.id] ?? ""}
+                      onChange={(event) =>
+                        setPickupCodes((current) => ({
+                          ...current,
+                          [delivery.id]: event.target.value.replace(/\D/g, "").slice(0, 6),
+                        }))
+                      }
+                      style={codeInputStyle}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busyId === delivery.id || (pickupCodes[delivery.id] ?? "").length !== 6}
+                    onClick={() => void advance(delivery, "picked_up")}
+                    className="button"
+                    style={{
+                      background: "var(--green)",
+                      color: "#fff",
+                      border: 0,
+                      cursor:
+                        busyId === delivery.id || (pickupCodes[delivery.id] ?? "").length !== 6
+                          ? "not-allowed"
+                          : "pointer",
+                    }}
+                  >
+                    {busyId === delivery.id ? "Updating…" : "Confirm pickup"}
+                  </button>
+                </div>
               )}
               {delivery.status === "picked_up" && (
                 <button
@@ -197,6 +234,33 @@ export function VolunteerDeliveriesPanel({
                 </span>
               )}
             </div>
+            {delivery.pickupLat !== null &&
+              delivery.pickupLng !== null &&
+              delivery.charityLat !== null &&
+              delivery.charityLng !== null && (
+                <div style={{ flexBasis: "100%" }}>
+                  <FoodMap
+                    route
+                    center={[delivery.pickupLat, delivery.pickupLng]}
+                    points={[
+                      {
+                        id: `${delivery.id}-pickup`,
+                        title: "Pickup",
+                        lat: delivery.pickupLat,
+                        lng: delivery.pickupLng,
+                        detail: delivery.listingTitle,
+                      },
+                      {
+                        id: `${delivery.id}-dropoff`,
+                        title: delivery.charityName,
+                        lat: delivery.charityLat,
+                        lng: delivery.charityLng,
+                        detail: "Delivery destination",
+                      },
+                    ]}
+                  />
+                </div>
+              )}
           </article>
         ))
       )}
@@ -204,7 +268,7 @@ export function VolunteerDeliveriesPanel({
   );
 }
 
-function StepPill({ label, done }: { label: string; done: boolean }) {
+function StepPill({ label, done, when }: { label: string; done: boolean; when?: string }) {
   return (
     <span
       style={{
@@ -219,7 +283,7 @@ function StepPill({ label, done }: { label: string; done: boolean }) {
         fontWeight: 600,
       }}
     >
-      {done ? `✓ ${label}` : label}
+      {done ? `✓ ${label}${when ? ` · ${formatDhakaDateTime(when)}` : ""}` : label}
     </span>
   );
 }
@@ -229,6 +293,17 @@ const cardStyle = {
   border: "1px solid var(--border)",
   borderRadius: 16,
   padding: 24,
+} as const;
+
+const codeInputStyle = {
+  minHeight: 40,
+  width: 150,
+  border: "1px solid var(--border)",
+  borderRadius: 9,
+  padding: "8px 10px",
+  background: "#fff",
+  font: "inherit",
+  letterSpacing: "0.12em",
 } as const;
 
 const rowCardStyle = {

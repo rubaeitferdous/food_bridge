@@ -32,7 +32,9 @@ export function toDhakaDateTimeLocal(value: string | Date): string {
 export function dhakaDateTimeLocalToIso(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) return "";
-  const withOffset = /(?:Z|[+-]\d{2}:\d{2})$/.test(trimmed) ? trimmed : `${trimmed}:00+06:00`;
+  // `datetime-local` values may or may not include seconds; appending the offset
+  // directly works for both `YYYY-MM-DDTHH:mm` and `YYYY-MM-DDTHH:mm:ss`.
+  const withOffset = /(?:Z|[+-]\d{2}:\d{2})$/.test(trimmed) ? trimmed : `${trimmed}+06:00`;
   const parsed = new Date(withOffset);
   if (Number.isNaN(parsed.getTime())) return "";
   return parsed.toISOString();

@@ -3,6 +3,7 @@ import {
   getUserOrganization,
   listAvailableListingsForCharity,
   listCharityClaims,
+  listRecentClaims,
 } from "@/lib/services/claims";
 
 export async function GET() {
@@ -10,10 +11,11 @@ export async function GET() {
   if ("response" in access) return access.response;
 
   const organization = await getUserOrganization(access.user.id);
-  const [listings, claims] = await Promise.all([
+  const [listings, claims, recentClaims] = await Promise.all([
     listAvailableListingsForCharity(organization),
     organization ? listCharityClaims(organization.id) : Promise.resolve([]),
+    listRecentClaims(),
   ]);
 
-  return Response.json({ organization, listings, claims });
+  return Response.json({ organization, listings, claims, recentClaims });
 }

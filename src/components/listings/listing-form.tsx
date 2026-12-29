@@ -29,6 +29,12 @@ type DraftResult = {
   notice?: string;
 };
 
+type PhotoDraftResult = {
+  mode: "live" | "fallback";
+  suggestion: { title: string; category: string } | null;
+  notice: string;
+};
+
 type Props = {
   mode: "create" | "edit";
   initial?: InitialListing;
@@ -55,6 +61,11 @@ export function ListingForm({ mode, initial }: Props) {
   const [draftBusy, setDraftBusy] = useState(false);
   const [draftError, setDraftError] = useState("");
   const [draftResult, setDraftResult] = useState<DraftResult | null>(null);
+  const [draftLanguage, setDraftLanguage] = useState<"en" | "bn">("en");
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [photoResult, setPhotoResult] = useState<PhotoDraftResult | null>(null);
 
   async function generateDraft() {
     setDraftBusy(true);
@@ -70,6 +81,7 @@ export function ListingForm({ mode, initial }: Props) {
           expiresAt,
           pickupDeadline,
           description,
+          language: draftLanguage,
         }),
       });
       const data = await response.json();
@@ -83,6 +95,38 @@ export function ListingForm({ mode, initial }: Props) {
     } finally {
       setDraftBusy(false);
     }
+  }
+
+  async function suggestFromPhoto() {
+    if (!photo) {
+      setPhotoError("Choose a food photo first.");
+      return;
+    }
+    setPhotoBusy(true);
+    setPhotoError("");
+    setPhotoResult(null);
+    try {
+      const body = new FormData();
+      body.set("photo", photo);
+      const response = await fetch("/api/agents/photo-draft", { method: "POST", body });
+      const data = await response.json();
+      if (!response.ok) {
+        setPhotoError(data.error ?? "Could not analyze this photo.");
+        return;
+      }
+      setPhotoResult(data as PhotoDraftResult);
+    } catch {
+      setPhotoError("Network error while contacting the photo assistant.");
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  function applyPhotoSuggestion() {
+    if (!photoResult?.suggestion) return;
+    setTitle(photoResult.suggestion.title);
+    setCategory(photoResult.suggestion.category);
+    setSuccess("Photo suggestions applied. Review them before publishing.");
   }
 
   function applyDraft() {
@@ -397,6 +441,17 @@ export function ListingForm({ mode, initial }: Props) {
           ingredients, allergens, or storage conditions.
         </p>
         <div>
+          <label style={{ ...fieldStyle, maxWidth: 220, marginBottom: 10 }}>
+            Draft language
+            <select
+              value={draftLanguage}
+              onChange={(event) => setDraftLanguage(event.target.value as "en" | "bn")}
+              style={inputStyle}
+            >
+              <option value="en">English</option>
+              <option value="bn">বাংলা (Bangla)</option>
+            </select>
+          </label>
           <button
             type="button"
             disabled={draftBusy}
@@ -440,6 +495,53 @@ export function ListingForm({ mode, initial }: Props) {
                 Apply to title &amp; details
               </button>
             </div>
+          </div>
+        )}
+      </aside>
+
+      <aside style={{ ...cardStyle, gap: 12 }}>
+        <h2 style={{ margin: 0, fontSize: 16 }}>Photo-assisted drafting</h2>
+        <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>
+          Requesting suggestions sends this photo to your configured AI provider. Suggestions are never applied automatically and do not assess safety.
+        </p>
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          onChange={(event) => {
+            setPhoto(event.target.files?.[0] ?? null);
+            setPhotoResult(null);
+            setPhotoError("");
+          }}
+          style={{ font: "inherit" }}
+        />
+        <button
+          type="button"
+          disabled={photoBusy}
+          onClick={() => void suggestFromPhoto()}
+          className="button button-white"
+          style={{ cursor: photoBusy ? "not-allowed" : "pointer" }}
+        >
+          {photoBusy ? "Analyzing…" : "Suggest title and category"}
+        </button>
+        {photoError && <p role="alert" style={errorTextStyle}>{photoError}</p>}
+        {photoResult && (
+          <div role="status" style={{ display: "grid", gap: 8 }}>
+            <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>{photoResult.notice}</p>
+            {photoResult.suggestion && (
+              <>
+                <p style={{ margin: 0 }}>
+                  Suggested: <strong>{photoResult.suggestion.title}</strong> · {photoResult.suggestion.category}
+                </p>
+                <button
+                  type="button"
+                  onClick={applyPhotoSuggestion}
+                  className="button"
+                  style={{ background: "var(--green)", color: "#fff", border: 0, cursor: "pointer", justifySelf: "start" }}
+                >
+                  Apply photo suggestions
+                </button>
+              </>
+            )}
           </div>
         )}
       </aside>

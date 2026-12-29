@@ -3,7 +3,7 @@ import "server-only";
 import { Types } from "mongoose";
 import { evaluateClaimEligibility } from "@/lib/claim-rules";
 import { connectToDatabase } from "@/lib/db";
-import { calculateDistanceKm } from "@/lib/geo";
+import { approximateCoordinates, calculateDistanceKm } from "@/lib/geo";
 import { ListingModel, type ListingStatus } from "@/models/listing";
 import { OrganizationModel, type OrganizationType } from "@/models/organization";
 import { UserModel } from "@/models/user";
@@ -33,6 +33,13 @@ export type AvailableListingDto = {
   status: ListingStatus;
   distanceKm: number | null;
   claimedAt: string | null;
+  createdAt: string;
+};
+
+export type RecentClaimDto = {
+  id: string;
+  title: string;
+  claimedAt: string;
 };
 
 type LeanOrg = {
@@ -59,6 +66,7 @@ type LeanListing = {
   lng: number;
   status: ListingStatus;
   claimedAt?: Date | null;
+  createdAt?: Date;
 };
 
 function toOrgDto(org: LeanOrg): CharityOrganizationDto {
@@ -79,6 +87,10 @@ function toAvailableListingDto(
   listing: LeanListing,
   org: Pick<LeanOrg, "lat" | "lng"> | null,
 ): AvailableListingDto {
+  const approximateLocation = listing.status === "available";
+  const coordinates = approximateLocation
+    ? approximateCoordinates(listing.lat, listing.lng)
+    : { lat: listing.lat, lng: listing.lng };
   return {
     id: listing._id.toString(),
     title: listing.title,
@@ -87,11 +99,12 @@ function toAvailableListingDto(
     servings: listing.servings,
     expiresAt: listing.expiresAt.toISOString(),
     pickupDeadline: listing.pickupDeadline.toISOString(),
-    lat: listing.lat,
-    lng: listing.lng,
+    lat: coordinates.lat,
+    lng: coordinates.lng,
     status: listing.status,
     distanceKm: org ? calculateDistanceKm(org.lat, org.lng, listing.lat, listing.lng) : null,
     claimedAt: listing.claimedAt ? listing.claimedAt.toISOString() : null,
+    createdAt: (listing.createdAt ?? new Date()).toISOString(),
   };
 }
 
@@ -120,6 +133,25 @@ export async function listAvailableListingsForCharity(
     .lean<LeanListing[]>();
 
   return listings.map((listing) => toAvailableListingDto(listing, org));
+}
+
+export async function listRecentClaims(now: Date = new Date()): Promise<RecentClaimDto[]> {
+  await connectToDatabase();
+  const claimedSince = new Date(now.getTime() - 15 * 60 * 1000);
+  const listings = await ListingModel.find({
+    status: { $in: ["claimed", "picked_up"] },
+    claimedAt: { $gte: claimedSince },
+  })
+    .select("title claimedAt")
+    .sort({ claimedAt: -1 })
+    .limit(20)
+    .lean<Array<{ _id: Types.ObjectId; title: string; claimedAt?: Date | null }>>();
+
+  return listings.map((listing) => ({
+    id: listing._id.toString(),
+    title: listing.title,
+    claimedAt: (listing.claimedAt ?? now).toISOString(),
+  }));
 }
 
 export async function listCharityClaims(

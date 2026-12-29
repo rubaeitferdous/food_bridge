@@ -4,8 +4,12 @@ import "server-only";
 export type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
 type Config = { provider: Provider; url: string; model: string; key?: string };
 export type ChatResult = { text: string; provider: Provider; model: string };
+export type ImageInput = { mimeType: "image/jpeg" | "image/png" | "image/webp"; base64: string };
 
 const valid = new Set<string>(["openrouter", "groq", "nvidia", "gemini", "ollama"]);
+
+const DEFAULT_TIMEOUT_MS = 10_000;
+const MAX_OUTPUT_TOKENS = 800;
 
 export function config(
   name: string,
@@ -16,7 +20,7 @@ export function config(
   const configs: Record<Provider, Omit<Config, "provider">> = {
     openrouter: {
       url: "https://openrouter.ai/api/v1/chat/completions",
-      model: "openrouter/free",
+      model: env.OPENROUTER_MODEL || "openrouter/free",
       key: env.OPENROUTER_API_KEY,
     },
     groq: {
@@ -68,13 +72,15 @@ async function call(
   system: string,
   data: string,
   fetcher: typeof fetch = fetch,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+  image?: ImageInput,
 ): Promise<ChatResult> {
   let response: Response;
   try {
     response = await fetcher(c.url, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(timeoutMs),
       headers: {
         "Content-Type": "application/json",
         ...(c.key ? { Authorization: `Bearer ${c.key}` } : {}),
@@ -83,9 +89,20 @@ async function call(
         model: c.model,
         messages: [
           { role: "system", content: system },
-          { role: "user", content: data },
+          {
+            role: "user",
+            content: image
+              ? [
+                  { type: "text", text: data },
+                  {
+                    type: "image_url",
+                    image_url: { url: `data:${image.mimeType};base64,${image.base64}` },
+                  },
+                ]
+              : data,
+          },
         ],
-        max_tokens: 450,
+        max_tokens: MAX_OUTPUT_TOKENS,
         stream: false,
       }),
     });
@@ -113,29 +130,59 @@ async function call(
   };
 }
 
+async function completeRequest(
+  system: string,
+  data: string,
+  image: ImageInput | undefined,
+  env: Record<string, string | undefined> = process.env,
+  fetcher: typeof fetch = fetch,
+): Promise<ChatResult> {
+  if (
+    env.AI_AGENTS_ENABLED !== "true" ||
+    data.length > 12000 ||
+    (image !== undefined && image.base64.length > 4_000_000)
+  ) {
+    throw new ProviderError("AI unavailable");
+  }
+  const first = config(env.AI_PROVIDER || "openrouter", env);
+  if (!first) throw new ProviderError("Provider not configured");
+  const timeoutMs = DEFAULT_TIMEOUT_MS;
+  try {
+    return await call(first, system, data, fetcher, timeoutMs, image);
+  } catch (error) {
+    const backup = config(env.AI_FALLBACK_PROVIDER || "", env);
+    // An HTTP 200 with an unusable payload is a transient routing artifact of
+    // the free router, not a quota or auth problem, so it is safe to retry.
+    const unusableOutput =
+      error instanceof ProviderError &&
+      (error.message === "No usable output" || error.message === "Invalid provider response");
+    if (!(error instanceof ProviderError) || (!error.retryable && !unusableOutput)) {
+      throw error;
+    }
+    if (backup && backup.provider !== first.provider) {
+      return call(backup, system, data, fetcher, timeoutMs, image);
+    }
+    // Free routers can time out or route to a truncated model once; retry the
+    // same provider a single time instead of giving up on the first failure.
+    return call(first, system, data, fetcher, timeoutMs, image);
+  }
+}
+
 export async function complete(
   system: string,
   data: string,
   env: Record<string, string | undefined> = process.env,
   fetcher: typeof fetch = fetch,
 ): Promise<ChatResult> {
-  if (env.AI_AGENTS_ENABLED !== "true" || data.length > 12000) {
-    throw new ProviderError("AI unavailable");
-  }
-  const first = config(env.AI_PROVIDER || "openrouter", env);
-  if (!first) throw new ProviderError("Provider not configured");
-  try {
-    return await call(first, system, data, fetcher);
-  } catch (error) {
-    const backup = config(env.AI_FALLBACK_PROVIDER || "", env);
-    if (
-      !(error instanceof ProviderError) ||
-      !error.retryable ||
-      !backup ||
-      backup.provider === first.provider
-    ) {
-      throw error;
-    }
-    return call(backup, system, data, fetcher);
-  }
+  return completeRequest(system, data, undefined, env, fetcher);
+}
+
+export async function completeWithImage(
+  system: string,
+  data: string,
+  image: ImageInput,
+  env: Record<string, string | undefined> = process.env,
+  fetcher: typeof fetch = fetch,
+): Promise<ChatResult> {
+  return completeRequest(system, data, image, env, fetcher);
 }

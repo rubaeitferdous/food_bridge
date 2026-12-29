@@ -9,6 +9,9 @@ export interface DeliveryRecord {
   volunteerId: Types.ObjectId;
   status: DeliveryStatus;
   deliveredServings: number;
+  pickupCode?: string;
+  pickedUpAt?: Date | null;
+  deliveredAt?: Date | null;
 }
 
 const deliverySchema = new Schema<DeliveryRecord>(
@@ -18,6 +21,9 @@ const deliverySchema = new Schema<DeliveryRecord>(
     volunteerId: { type: Schema.Types.ObjectId, ref: "User", required: true },
     status: { type: String, enum: DELIVERY_STATUSES, default: "assigned", required: true },
     deliveredServings: { type: Number, min: 0, default: 0 },
+    pickupCode: { type: String, select: false },
+    pickedUpAt: { type: Date, default: null },
+    deliveredAt: { type: Date, default: null },
   },
   { collection: "deliveries", timestamps: true },
 );

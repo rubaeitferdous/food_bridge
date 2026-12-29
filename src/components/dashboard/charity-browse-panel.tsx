@@ -1,48 +1,160 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { CharityMatchPanel } from "@/components/agents/charity-match-panel";
+import { HelpAssistant } from "@/components/agents/help-assistant";
+import { FoodMap, type FoodMapPoint } from "@/components/maps/food-map";
+import { ExpiryCountdown } from "@/components/ui/expiry-countdown";
 import { formatDhakaDateTime } from "@/lib/format-date";
-import type { AvailableListingDto, CharityOrganizationDto } from "@/lib/services/claims";
+import { matchesListingSearch, parseListingSearch } from "@/lib/listing-search";
+import type {
+  AvailableListingDto,
+  CharityOrganizationDto,
+  RecentClaimDto,
+} from "@/lib/services/claims";
 
 type Props = {
   initialOrg: CharityOrganizationDto | null;
   initialListings: AvailableListingDto[];
   initialClaims: AvailableListingDto[];
+  initialRecentClaims: RecentClaimDto[];
   referenceNowMs: number;
 };
 
 const FILTERS = ["All food", "Expiring soon", "Prepared meal", "Bakery", "Produce", "Packaged"] as const;
 type FilterKey = (typeof FILTERS)[number];
 
-export function CharityBrowsePanel({ initialOrg, initialListings, initialClaims, referenceNowMs }: Props) {
+export function CharityBrowsePanel({
+  initialOrg,
+  initialListings,
+  initialClaims,
+  initialRecentClaims,
+  referenceNowMs,
+}: Props) {
   const router = useRouter();
   const [organization, setOrganization] = useState(initialOrg);
   const [listings, setListings] = useState(initialListings);
   const [claims, setClaims] = useState(initialClaims);
+  const [recentClaims, setRecentClaims] = useState(initialRecentClaims);
   const [filter, setFilter] = useState<FilterKey>("All food");
   const [sortBy, setSortBy] = useState<"nearest" | "expiring">("expiring");
+  const [searchText, setSearchText] = useState("");
+  const [view, setView] = useState<"list" | "map">("list");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "error" | "success"; text: string } | null>(null);
   const [orgBusy, setOrgBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(referenceNowMs);
+  const seenListingIds = useRef(new Set(initialListings.map((item) => item.id)));
+  const seenClaimIds = useRef(new Set(initialRecentClaims.map((item) => item.id)));
+  const firstPoll = useRef(true);
+
+  useEffect(() => {
+    // Anchor to the server-provided clock so client clock skew cannot hide
+    // listings; advance it locally so expired listings disappear while the page
+    // stays open.
+    const mountedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setNowMs(referenceNowMs + (Date.now() - mountedAt));
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [referenceNowMs]);
+
+  useEffect(() => {
+    let active = true;
+    async function refreshListings() {
+      try {
+        const response = await fetch("/api/listings/available", { cache: "no-store" });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error ?? "Could not refresh available food.");
+        if (!active) return;
+
+        const nextListings = payload.listings as AvailableListingDto[];
+        const nextClaims = payload.claims as AvailableListingDto[];
+        const nextRecentClaims = payload.recentClaims as RecentClaimDto[];
+        const newNearby = nextListings.filter(
+          (item) =>
+            !seenListingIds.current.has(item.id) &&
+            item.distanceKm !== null &&
+            item.distanceKm <= 10,
+        );
+        const newClaims = nextRecentClaims.filter((item) => !seenClaimIds.current.has(item.id));
+
+        for (const item of nextListings) seenListingIds.current.add(item.id);
+        for (const item of nextRecentClaims) seenClaimIds.current.add(item.id);
+
+        if (!firstPoll.current && newNearby.length > 0) {
+          setNotice({
+            type: "success",
+            text: `${newNearby.length} new nearby food ${newNearby.length === 1 ? "listing is" : "listings are"} available.`,
+          });
+        } else if (!firstPoll.current && newClaims.length > 0) {
+          setNotice({
+            type: "success",
+            text: `Claim update: "${newClaims[0].title}" is now claimed.`,
+          });
+        }
+        firstPoll.current = false;
+        setOrganization(payload.organization as CharityOrganizationDto | null);
+        setListings(nextListings);
+        setClaims(nextClaims);
+        setRecentClaims(nextRecentClaims);
+      } catch (error) {
+        if (active) {
+          setNotice({
+            type: "error",
+            text: error instanceof Error ? error.message : "Could not refresh available food.",
+          });
+        }
+      }
+    }
+
+    void refreshListings();
+    const timer = window.setInterval(() => void refreshListings(), 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const visibleListings = useMemo(() => {
-    const soonThreshold = referenceNowMs + 4 * 60 * 60 * 1000;
+    const soonThreshold = nowMs + 4 * 60 * 60 * 1000;
+    const search = parseListingSearch(searchText);
 
     const filtered = listings.filter((item) => {
-      if (filter === "All food") return true;
-      if (filter === "Expiring soon") return new Date(item.expiresAt).getTime() <= soonThreshold;
-      return item.category === filter;
+      if (new Date(item.expiresAt).getTime() <= nowMs) return false;
+      if (filter === "Expiring soon" && new Date(item.expiresAt).getTime() > soonThreshold) return false;
+      if (filter !== "All food" && filter !== "Expiring soon" && item.category !== filter) return false;
+      return matchesListingSearch(item, search);
     });
 
     return [...filtered].sort((a, b) => {
-      if (sortBy === "nearest" && a.distanceKm !== null && b.distanceKm !== null) {
+      if ((sortBy === "nearest" || search.nearby) && a.distanceKm !== null && b.distanceKm !== null) {
         return a.distanceKm - b.distanceKm;
       }
       return new Date(a.expiresAt).getTime() - new Date(b.expiresAt).getTime();
     });
-  }, [listings, filter, sortBy, referenceNowMs]);
+  }, [listings, filter, sortBy, searchText, nowMs]);
+
+  const mapPoints = useMemo<FoodMapPoint[]>(
+    () => [
+      ...visibleListings.map((item) => ({
+        id: item.id,
+        title: item.title,
+        lat: item.lat,
+        lng: item.lng,
+        detail: `${item.servings} servings · ${item.category}`,
+      })),
+      ...claims.map((item) => ({
+        id: `claimed-${item.id}`,
+        title: item.title,
+        lat: item.lat,
+        lng: item.lng,
+        detail: `Claimed pickup · ${item.servings} servings`,
+      })),
+    ],
+    [visibleListings, claims],
+  );
 
   async function handleClaim(listingId: string) {
     setBusyId(listingId);
@@ -178,6 +290,16 @@ export function CharityBrowsePanel({ initialOrg, initialListings, initialClaims,
         </p>
       )}
 
+      <label style={{ ...fieldStyle, maxWidth: 620 }}>
+        Search in plain language
+        <input
+          value={searchText}
+          onChange={(event) => setSearchText(event.target.value)}
+          placeholder="Try “vegetarian food for 30 people near me”"
+          style={inputStyle}
+        />
+      </label>
+
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12 }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           {FILTERS.map((key) => {
@@ -206,18 +328,33 @@ export function CharityBrowsePanel({ initialOrg, initialListings, initialClaims,
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setSortBy((prev) => (prev === "expiring" ? "nearest" : "expiring"))}
-          className="button button-white"
-          style={{ minHeight: 34, fontSize: 13, cursor: "pointer" }}
-        >
-          Sort: {sortBy === "nearest" ? "nearest" : "expiring soon"}
-        </button>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            type="button"
+            onClick={() => setSortBy((prev) => (prev === "expiring" ? "nearest" : "expiring"))}
+            className="button button-white"
+            style={{ minHeight: 34, fontSize: 13, cursor: "pointer" }}
+          >
+            Sort: {sortBy === "nearest" ? "nearest" : "expiring soon"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setView((current) => (current === "list" ? "map" : "list"))}
+            className="button button-white"
+            style={{ minHeight: 34, fontSize: 13, cursor: "pointer" }}
+          >
+            View: {view === "list" ? "list" : "map"}
+          </button>
+        </div>
       </div>
 
       <section style={{ display: "grid", gap: 14 }}>
-        {visibleListings.length === 0 ? (
+        {view === "map" ? (
+          <FoodMap
+            points={mapPoints}
+            center={organization ? [organization.lat, organization.lng] : [23.8103, 90.4125]}
+          />
+        ) : visibleListings.length === 0 ? (
           <div style={{ ...cardStyle, textAlign: "center", paddingBlock: 36 }}>
             <h2 style={{ margin: "0 0 6px", fontSize: 18 }}>No unexpired food available</h2>
             <p style={{ margin: 0, color: "var(--muted)", fontSize: 14 }}>
@@ -236,6 +373,9 @@ export function CharityBrowsePanel({ initialOrg, initialListings, initialClaims,
                     {item.servings} servings
                     {item.distanceKm !== null ? ` · ${item.distanceKm} km` : ""}
                     {` · expires ${formatDhakaDateTime(item.expiresAt)}`}
+                  </p>
+                  <p style={{ margin: 0, fontSize: 13 }}>
+                    <ExpiryCountdown expiresAt={item.expiresAt} referenceNowMs={referenceNowMs} />
                   </p>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
                     <span style={availablePillStyle}>Available</span>
@@ -268,6 +408,21 @@ export function CharityBrowsePanel({ initialOrg, initialListings, initialClaims,
           })
         )}
       </section>
+
+      {recentClaims.length > 0 && (
+        <section style={cardStyle} aria-live="polite">
+          <h2 style={{ margin: 0, fontSize: 17 }}>Live claim status</h2>
+          <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6, fontSize: 14 }}>
+            {recentClaims.slice(0, 5).map((item) => (
+              <li key={item.id}>
+                <strong>{item.title}</strong> · <span style={{ color: "#9a3412" }}>Claimed</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <HelpAssistant />
 
       <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
         <section style={cardStyle}>

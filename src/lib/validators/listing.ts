@@ -21,7 +21,15 @@ const dateInputSchema = z
 const rawListingSchema = z.object({
   title: z.string().trim().min(2, "Title must be at least 2 characters.").max(160, "Title must be 160 characters or fewer."),
   description: z.string().trim().max(1200, "Description must be 1200 characters or fewer.").optional().default(""),
-  category: z.string().trim().min(2, "Choose a category.").max(80, "Category must be 80 characters or fewer."),
+  category: z
+    .string()
+    .trim()
+    .min(2, "Choose a category.")
+    .max(80, "Category must be 80 characters or fewer.")
+    .refine(
+      (value) => (LISTING_CATEGORIES as readonly string[]).includes(value),
+      "Choose a valid category.",
+    ),
   servings: z.coerce
     .number()
     .finite("Servings must be a valid number.")

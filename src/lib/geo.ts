@@ -4,6 +4,13 @@ function toRadians(degrees: number): number {
   return (degrees * Math.PI) / 180;
 }
 
+export function approximateCoordinates(lat: number, lng: number): { lat: number; lng: number } {
+  return {
+    lat: Math.round(lat * 100) / 100,
+    lng: Math.round(lng * 100) / 100,
+  };
+}
+
 /**
  * Great-circle distance between two coordinates in kilometers, rounded to 1 decimal.
  */
